@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import __version__, pantallas
+from . import __version__, diagnostico, pantallas
 from .motor import CALIDADES, Motor
 
 CARPETA = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / ".config")) / "SegundoMonitor"
@@ -131,6 +131,49 @@ def ventana(aj):
     ttk.Button(botones, text="Preparar monitor virtual", command=preparar).pack(side="left", padx=(0, px(8)))
     ttk.Button(botones, text="Abrir registro", command=abrir_registro).pack(side="left")
 
+    def diagnosticar():
+        import threading
+        nonlocal motor
+        if estado[0] == "conectado":
+            return
+        v = tk.Toplevel(raiz)
+        v.title("Diagnóstico")
+        texto = tk.Text(v, width=84, height=18, font=("Segoe UI", 10), wrap="word", padx=px(14), pady=px(12), relief="flat")
+        texto.pack(fill="both", expand=True)
+        copiar = ttk.Button(v, text="Copiar", state="disabled",
+                            command=lambda: (raiz.clipboard_clear(), raiz.clipboard_append(texto.get("1.0", "end"))))
+        copiar.pack(anchor="e", padx=px(14), pady=px(12))
+        bdiag["state"] = "disabled"
+        lineas = queue.SimpleQueue()
+
+        def trabajo():
+            motor.detener()
+            try:
+                diagnostico.correr(ruta_ffmpeg(), lineas.put)
+            except Exception as e:
+                lineas.put(f"ERROR: {e!r}")
+            lineas.put(None)
+
+        def leer():
+            nonlocal motor
+            while not lineas.empty():
+                t = lineas.get()
+                if t is None:
+                    motor = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
+                    motor.iniciar()
+                    bdiag["state"] = "normal"
+                    if v.winfo_exists():
+                        copiar["state"] = "normal"
+                    return
+                if v.winfo_exists():
+                    texto.insert("end", t + "\n")
+            raiz.after(200, leer)
+
+        threading.Thread(target=trabajo, daemon=True).start()
+        leer()
+
+    bdiag = ttk.Button(botones, text="Diagnóstico", command=diagnosticar)
+    bdiag.pack(side="left", padx=(0, px(8)), before=botones.winfo_children()[1])
     refrescar_monitores()
     estado = ["", ""]
 
@@ -174,6 +217,7 @@ def main():
     p = argparse.ArgumentParser(description=f"Segundo Monitor {__version__}")
     p.add_argument("--consola", action="store_true", help="sin ventana")
     p.add_argument("--listar", action="store_true", help="muestra los monitores y termina")
+    p.add_argument("--diagnostico", action="store_true", help="prueba cable, monitor y captura")
     p.add_argument("--tcp", help="equipo:puerto en vez del cable (desarrollo)")
     p.add_argument("--prueba", action="store_true", help="envia una imagen de prueba")
     p.add_argument("--segundos", type=float, default=0, help="termina solo despues de este tiempo")
@@ -188,6 +232,9 @@ def main():
     aj = cargar()
     if a.listar:
         print(json.dumps(pantallas.listar(), indent=2, ensure_ascii=False))
+        return 0
+    if a.diagnostico:
+        print(diagnostico.correr(ruta_ffmpeg()))
         return 0
     if not (a.consola or a.prueba or a.tcp):
         if unica():

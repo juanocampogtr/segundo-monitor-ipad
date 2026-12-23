@@ -2,7 +2,7 @@ name: iPad
 on:
   push:
     branches: [main]
-    paths: ["ipad/**", "pc/segundo_monitor/**", ".github/workflows/ipad.yml"]
+    paths: ["ipad/**", ".github/workflows/ipad.yml"]
   workflow_dispatch:
 permissions: {contents: read}
 concurrency: {group: ipad, cancel-in-progress: true}

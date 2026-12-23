@@ -38,6 +38,7 @@ jobs:
           curl.exe -fsSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip
           7z e ff.zip -off "*/bin/ffmpeg.exe" -r -y | Out-Null
           $env:PATH = "$PWD\ff;$env:PATH"
+          python main.py --diagnostico 2>$null
           python tests/demo.py
       - name: Mostrar video
         if: always()
