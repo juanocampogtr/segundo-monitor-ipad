@@ -1,7 +1,7 @@
 #!/bin/bash
 # Comprueba el flujo de firma con un certificado inventado y una app minima.
 set -euo pipefail
-export MSYS_NO_PATHCONV=1
+export MSYS2_ARG_CONV_EXCL='/CN='
 Z=$(realpath "$1"); AQUI=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); cd "$T"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=CA de prueba/O=Prueba/C=US" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout k.pem -out c.csr -subj "/CN=iPhone Distribution: Prueba (AAAAAAAAAA)/OU=AAAAAAAAAA/O=Prueba/C=US" 2>/dev/null
