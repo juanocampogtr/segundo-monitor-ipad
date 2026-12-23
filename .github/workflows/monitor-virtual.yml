@@ -30,4 +30,6 @@ jobs:
           if ($LASTEXITCODE) { throw "la segunda vez fallo" }
           Get-PnpDevice -Class Display | Format-Table FriendlyName, InstanceId, Status
       - name: Encender, apagar y tocar
-        run: python tests/monitor_virtual.py
+        run: |
+          pip install -q pytest
+          python tests/monitor_virtual.py
