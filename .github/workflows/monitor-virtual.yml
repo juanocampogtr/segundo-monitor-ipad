@@ -15,13 +15,19 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
-      - name: Que instala el paquete oficial
+      - name: Instalar con el mismo boton del programa
         run: |
-          gh release view -R VirtualDrivers/Virtual-Display-Driver --json tagName,assets --jq '.tagName, .assets[].name'
-          winget --version
-          winget show --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements
-          winget install --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements --accept-package-agreements --disable-interactivity
-          Get-PnpDevice -Class Display | Format-List FriendlyName, InstanceId, HardwareID, Status
-          Get-ChildItem C:\VirtualDisplayDriver -ErrorAction SilentlyContinue
-          Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages", "$env:ProgramFiles" -Filter "*irtual*" -ErrorAction SilentlyContinue | % { $_.FullName; Get-ChildItem $_.FullName -Recurse | Select -First 40 | % FullName }
-          exit 0
+          # Solo en este servidor, donde nadie puede pulsar "Instalar": confiar de antemano en la firma del controlador.
+          winget install --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Null
+          $cat = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter mttvdd.cat | Select -First 1
+          $firma = Get-AuthenticodeSignature $cat.FullName
+          "$($firma.Status) $($firma.SignerCertificate.Subject)"
+          $firma.SignerCertificate | Export-Certificate -FilePath c.cer | Out-Null
+          Import-Certificate c.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File preparar_monitor.ps1 -SinPausa
+          if ($LASTEXITCODE) { throw "codigo $LASTEXITCODE" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File preparar_monitor.ps1 -SinPausa
+          if ($LASTEXITCODE) { throw "la segunda vez fallo" }
+          Get-PnpDevice -Class Display | Format-Table FriendlyName, InstanceId, Status
+      - name: Encender, apagar y tocar
+        run: python tests/monitor_virtual.py

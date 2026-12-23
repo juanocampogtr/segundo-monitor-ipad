@@ -16,13 +16,22 @@ try {
     $d = Dispositivo
     if (-not $d) {
         Write-Host 'Descargando Virtual Display Driver (proyecto gratuito y de codigo abierto)...'
-        winget install --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements --accept-package-agreements
+        winget install --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements --accept-package-agreements --disable-interactivity
+        $lugares = @("$env:LOCALAPPDATA\Microsoft\WinGet\Packages", "$env:ProgramFiles\WinGet\Packages") | Where-Object { Test-Path $_ }
+        $paquete = Get-ChildItem $lugares -Directory -Filter 'VirtualDrivers.Virtual-Display-Driver*' | Select-Object -First 1
+        if (-not $paquete) { Fin 'No se pudo descargar el controlador. Revisa tu conexion a internet e intenta de nuevo.' 2 }
+        $arq = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'ARM64' } else { 'x86' }  # el paquete llama x86 a la version de 64 bits
+        $inf = Join-Path $paquete.FullName "SignedDrivers\$arq\VDD\MttVDD.inf"
+        $devcon = Join-Path $paquete.FullName 'Dependencies\devcon.exe'
+        New-Item -ItemType Directory -Force (Split-Path $xmlRuta) | Out-Null
+        if (-not (Test-Path $xmlRuta)) { Copy-Item (Join-Path (Split-Path $inf) 'vdd_settings.xml') $xmlRuta }
+        Write-Host 'Instalando el controlador. Si Windows pregunta, pulsa Instalar.'
+        & $devcon install $inf 'Root\MttVDD'
+        Start-Sleep 3
         $d = Dispositivo
-        if (-not $d) {
-            Fin 'Abre "Virtual Driver Control" desde el menu Inicio, pulsa Install para instalar el controlador, y luego vuelve a pulsar "Preparar monitor virtual".' 2
-        }
+        if (-not $d) { Fin 'Windows no acepto el controlador. Copia lo que dice arriba y enviaselo a Claude.' 2 }
     }
-    if (-not (Test-Path $xmlRuta)) { Fin "No encontre $xmlRuta. Abre Virtual Driver Control una vez y repite este paso." 3 }
+    if (-not (Test-Path $xmlRuta)) { Fin "No encontre $xmlRuta" 3 }
     Copy-Item $xmlRuta "$xmlRuta.copia" -Force
     [xml]$x = Get-Content $xmlRuta -Raw
     $lista = $x.vdd_settings.SelectSingleNode('resolutions')
