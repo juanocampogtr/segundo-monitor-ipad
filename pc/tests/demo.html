@@ -1,0 +1,15 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Demostración</title><style>
+*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;grid-template-columns:36% 1fr;font:17px/1.5 "Segoe UI",sans-serif;background:#eceff1;color:#1c2226}
+#l{overflow:auto;background:#fff;padding:22px 26px;border-right:1px solid #cfd6da}h1{font-size:25px;margin:0 0 14px}h2{font-size:18px;margin:26px 0 4px}p{margin:0}
+#r{display:flex;flex-direction:column;padding:22px;gap:12px;min-width:0}canvas{flex:1;min-height:0;width:100%;background:#fff;border:1px solid #cfd6da;touch-action:none}
+#d{font-variant-numeric:tabular-nums}</style>
+<div id="l"><h1>Notas del proyecto</h1></div><div id="r"><div id="d">Dibuja con el lápiz</div><canvas id="c"></canvas></div><script>
+const t=['Medidas','Materiales','Ensamble','Acabados','Pruebas','Empaque','Costos','Entrega','Planos','Revisión','Proveedores','Garantía'];
+for(let i=0;i<24;i++)l.insertAdjacentHTML('beforeend',`<h2>${i+1}. ${t[i%12]}</h2><p>Desliza con dos dedos para recorrer esta lista, igual que en una tableta.</p>`);
+let g,p;function m(){c.width=c.clientWidth*devicePixelRatio;c.height=c.clientHeight*devicePixelRatio;g=c.getContext('2d');g.lineCap='round';g.strokeStyle='#0b5cab'}m();
+const q=e=>[e.offsetX*devicePixelRatio,e.offsetY*devicePixelRatio];let max=0;
+c.onpointerdown=e=>{p=q(e)};c.onpointerup=()=>p=null;
+c.onpointermove=e=>{if(!p)return;const n=q(e);g.lineWidth=2+e.pressure*26;g.beginPath();g.moveTo(...p);g.lineTo(...n);g.stroke();p=n;
+ max=Math.max(max,e.pressure);d.textContent=`Entrada: ${e.pointerType==='pen'?'lápiz':e.pointerType}   Presión: ${Math.round(e.pressure*100)} %`;document.title=`demo ${e.pointerType} ${max.toFixed(2)} ${l.scrollTop|0}`};
+l.onscroll=()=>document.title=`demo scroll ${max.toFixed(2)} ${l.scrollTop|0}`;
+</script></html>

@@ -36,13 +36,17 @@ jobs:
           $p = Start-Process dist/SegundoMonitor/SegundoMonitor.exe -PassThru
           Start-Sleep 12
           python tests/foto.py ventana.png
-          ffmpeg -y -loglevel error -i ventana.png -q:v 6 ventana.jpg
-          "FOTO ventana " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/ventana.jpg"))
           if ($p.HasExited) { throw "se cerro solo" }
           Get-Content "$env:LOCALAPPDATA/SegundoMonitor/registro.txt" -Tail 15
           $p.CloseMainWindow() | Out-Null
           if (-not $p.WaitForExit(12000)) { throw "no cerro bien" }
           Compress-Archive dist/SegundoMonitor SegundoMonitor-Windows.zip
+      - name: Mostrar registro y foto
+        if: always()
+        shell: bash
+        run: |
+          tail -15 "$LOCALAPPDATA/SegundoMonitor/registro.txt"
+          ffmpeg -y -loglevel error -i ventana.png -q:v 5 ventana.jpg && base64 -w 3000 ventana.jpg | sed 's/^/DATO /'
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: fotos-pc, path: "pc/*.png", if-no-files-found: ignore}

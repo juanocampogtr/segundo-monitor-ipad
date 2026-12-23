@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["pc/preparar_monitor.ps1", "pc/segundo_monitor/pantallas.py", "pc/segundo_monitor/entrada.py", "pc/tests/monitor_virtual.py", ".github/workflows/monitor-virtual.yml"]
+    paths: ["pc/preparar_monitor.ps1", "pc/segundo_monitor/pantallas.py", "pc/segundo_monitor/entrada.py", "pc/tests/monitor_virtual.py", "pc/tests/demo.*", ".github/workflows/monitor-virtual.yml"]
 permissions: {contents: read}
 jobs:
   windows:
@@ -33,3 +33,13 @@ jobs:
         run: |
           pip install -q pytest
           python tests/monitor_virtual.py
+      - name: Grabar lo que veria el iPad
+        run: |
+          curl.exe -fsSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip
+          7z e ff.zip -off "*/bin/ffmpeg.exe" -r -y | Out-Null
+          $env:PATH = "$PWD\ff;$env:PATH"
+          python tests/demo.py
+      - name: Mostrar video
+        if: always()
+        shell: bash
+        run: test -f demo.mp4 && base64 -w 3000 demo.mp4 | sed 's/^/DATO /'
