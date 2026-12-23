@@ -89,8 +89,9 @@ def opciones(monitor, mbps, fps):
     lista.append(("compatible", gdi + ["-vf", "format=yuv420p"], "libx264"))
     salida = [(n, e + _codificador(c, mbps, fps)) for n, e, c in lista]
     if monitor.get("salida") is not None and monitor["fabricante"] == NVIDIA:
-        salida[:0] = [("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps, 4)),
-                      ("NVIDIA al instante (120)", _nvidia_al_instante(monitor, mbps, fps, 2))]
+        # Medido en una RTX 4060: a 2x salen ~60-69 fps parejos (peor caso 17 ms). A 4x salian 135 fps
+        # en un monitor de 60 Hz: cuadros repetidos que solo ocupaban el cable y el iPad.
+        salida.insert(0, ("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps, 2)))
     return salida
 
 
