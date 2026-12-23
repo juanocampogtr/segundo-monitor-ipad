@@ -219,7 +219,7 @@ def main():
     p.add_argument("--listar", action="store_true", help="muestra los monitores y termina")
     p.add_argument("--diagnostico", action="store_true", help="prueba cable, monitor y captura")
     p.add_argument("--tcp", help="equipo:puerto en vez del cable (desarrollo)")
-    p.add_argument("--prueba", action="store_true", help="envia una imagen de prueba")
+    p.add_argument("--prueba", nargs="?", const=True, default=False, help="envia una imagen de prueba o un archivo de video")
     p.add_argument("--segundos", type=float, default=0, help="termina solo despues de este tiempo")
     a = p.parse_args()
 

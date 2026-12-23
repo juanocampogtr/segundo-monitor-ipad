@@ -73,8 +73,11 @@ def opciones(monitor, mbps, fps):
     return [(n, e + _codificador(c, mbps, fps)) for n, e, c in lista]
 
 
-def opciones_prueba(ancho, alto, mbps, fps):
-    e = ["-re", "-f", "lavfi", "-i", f"testsrc2=size={ancho}x{alto}:rate={fps}", "-vf", "format=yuv420p"]
+def opciones_prueba(ancho, alto, mbps, fps, archivo=None):
+    if archivo:
+        e = ["-re", "-stream_loop", "-1", "-i", archivo, "-vf", "format=yuv420p"]
+    else:
+        e = ["-re", "-f", "lavfi", "-i", f"testsrc2=size={ancho}x{alto}:rate={fps}", "-vf", "format=yuv420p"]
     return [("prueba", e + _codificador("libx264", mbps, fps))]
 
 

@@ -170,7 +170,8 @@ class Motor:
     def _transmitir(self, s, monitor):
         mbps, fps = CALIDADES.get(self.aj.get("calidad"), 40), 60
         if self.prueba:
-            ops = captura.opciones_prueba(monitor["ancho"], monitor["alto"], min(mbps, 20), 30)
+            ops = captura.opciones_prueba(monitor["ancho"], monitor["alto"], min(mbps, 20), 30,
+                                          self.prueba if isinstance(self.prueba, str) else None)
         else:
             ops = captura.opciones(monitor, mbps, fps)
         clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("adaptador"))

@@ -4,10 +4,11 @@ import XCTest
 final class PruebaCompleta: XCTestCase {
     func testRecibeVideoYEnviaToques() {
         let app = XCUIApplication()
+        XCUIDevice.shared.orientation = .landscapeLeft
         app.launch()
-        XCTAssertTrue(app.staticTexts["titulo"].waitForExistence(timeout: 20))
-        foto("1-espera")
         let titulo = app.staticTexts["titulo"]
+        // Si el PC se conecta enseguida, la pantalla de espera puede no alcanzar a verse.
+        if titulo.waitForExistence(timeout: 5) { foto("1-espera") }
         let fin = Date().addingTimeInterval(60)
         while titulo.exists && titulo.isHittable && Date() < fin { usleep(300_000) }
         XCTAssertFalse(titulo.exists && titulo.isHittable, "nunca llegó el video")
@@ -19,7 +20,8 @@ final class PruebaCompleta: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(2)
         app.activate()
-        sleep(8)
+        let limite = Date().addingTimeInterval(60)
+        repeat { sleep(3) } while titulo.exists && titulo.isHittable && Date() < limite
         XCTAssertFalse(titulo.exists && titulo.isHittable, "no se reconectó al volver")
         foto("3-reconectado")
     }
