@@ -12,7 +12,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - run: brew install xcodegen ffmpeg
+      - name: Herramientas
+        run: |
+          curl -fsSL -o x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q x.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q imageio-ffmpeg
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$("$RUNNER_TEMP/v/bin/python" -c 'import imageio_ffmpeg as i; print(i.get_ffmpeg_exe())')" "$RUNNER_TEMP/bin/ffmpeg"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: cd ipad && xcodegen generate
       - name: Compilar y probar en un iPad simulado con video real
         run: |
@@ -27,8 +35,11 @@ jobs:
             -destination id=$ID -derivedDataPath dd CODE_SIGNING_ALLOWED=NO | grep -E "error|warning: |BUILD|SUCCEEDED|FAILED"
           (cd ../pc && python3 main.py --tcp 127.0.0.1:24680 --prueba --segundos 600 > ../pc.log 2>&1) &
           PC=$!
+          xcrun simctl io $ID recordVideo --codec h264 --force ../sim.mov & VID=$!
           xcodebuild test-without-building -project SegundoMonitor.xcodeproj -scheme SegundoMonitor \
-            -destination id=$ID -derivedDataPath dd -resultBundlePath ../prueba.xcresult | tail -40
+            -destination id=$ID -derivedDataPath dd -resultBundlePath ../prueba.xcresult | tail -40 || R=$?
+          kill -INT $VID; wait $VID || true
+          exit ${R:-0}
       - name: Registro del PC
         if: always()
         run: |
@@ -36,7 +47,8 @@ jobs:
           pkill -INT -f "main.py --tcp" || true
           sleep 4; tail -2 pc.log || true
           xcrun xcresulttool export attachments --path prueba.xcresult --output-path fotos || true
-          for f in fotos/*.png; do sips -s format jpeg -s formatOptions 60 -Z 900 "$f" --out "$f.jpg" >/dev/null && echo "FOTO $(basename $f) $(base64 -i "$f.jpg" | tr -d '\n')"; done || true
+          for f in fotos/*.png; do sips -s format jpeg -s formatOptions 60 -Z 900 "$f" --out "$f.jpg" >/dev/null && base64 -b 3000 -i "$f.jpg" | sed "s/^/FOTO$((++n)) /"; done || true
+          ffmpeg -y -loglevel error -i sim.mov -vf "scale=1080:-2,fps=24" -c:v libx264 -crf 27 -pix_fmt yuv420p -movflags +faststart sim.mp4 && base64 -b 3000 -i sim.mp4 | sed 's/^/VIDEO /' || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: fotos-de-la-prueba, path: fotos, if-no-files-found: ignore}
@@ -52,7 +64,11 @@ jobs:
       EQUIPO: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v5
-      - run: brew install xcodegen
+      - name: Herramientas
+        run: |
+          curl -fsSL -o x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q x.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Compilar para el iPad
         run: |
           set -o pipefail
