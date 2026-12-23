@@ -16,13 +16,25 @@ try {
     $d = Dispositivo
     if (-not $d) {
         Write-Host 'Descargando Virtual Display Driver (proyecto gratuito y de codigo abierto)...'
-        winget install --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements --accept-package-agreements --disable-interactivity
-        $lugares = @("$env:LOCALAPPDATA\Microsoft\WinGet\Packages", "$env:ProgramFiles\WinGet\Packages") | Where-Object { Test-Path $_ }
-        $paquete = Get-ChildItem $lugares -Directory -Filter 'VirtualDrivers.Virtual-Display-Driver*' | Select-Object -First 1
-        if (-not $paquete) { Fin 'No se pudo descargar el controlador. Revisa tu conexion a internet e intenta de nuevo.' 2 }
+        # Version fija y verificada: si el archivo no es exactamente el oficial, no se instala.
+        $url = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/25.7.23/VDD.Control.25.7.23.zip'
+        $huella = 'A701F2272E9FCF382849B24F913C6DD07597B3B1116525F2E90182F019609154'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        $trabajo = Join-Path $env:ProgramFiles 'SegundoMonitor-Controlador'
+        New-Item -ItemType Directory -Force $trabajo | Out-Null
+        $zip = Join-Path $trabajo 'vdd.zip'
+        Invoke-WebRequest -UseBasicParsing $url -OutFile $zip
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $huella) {
+            Remove-Item $zip
+            Fin 'El archivo descargado no coincide con el oficial, asi que no se instalo. Intenta de nuevo.' 2
+        }
+        Expand-Archive $zip $trabajo -Force
+        Remove-Item $zip
         $arq = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'ARM64' } else { 'x86' }  # el paquete llama x86 a la version de 64 bits
-        $inf = Join-Path $paquete.FullName "SignedDrivers\$arq\VDD\MttVDD.inf"
-        $devcon = Join-Path $paquete.FullName 'Dependencies\devcon.exe'
+        $inf = Get-ChildItem $trabajo -Recurse -Filter MttVDD.inf | Where-Object { $_.FullName -like "*\$arq\*" } | Select-Object -First 1 -ExpandProperty FullName
+        $devcon = Get-ChildItem $trabajo -Recurse -Filter devcon.exe | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $inf -or -not $devcon) { Fin 'La descarga llego incompleta. Intenta de nuevo.' 2 }
         New-Item -ItemType Directory -Force (Split-Path $xmlRuta) | Out-Null
         if (-not (Test-Path $xmlRuta)) { Copy-Item (Join-Path (Split-Path $inf) 'vdd_settings.xml') $xmlRuta }
         Write-Host 'Instalando el controlador. Si Windows pregunta, pulsa Instalar.'
