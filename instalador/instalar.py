@@ -4,19 +4,22 @@ Nada de tu certificado sale de este equipo.
 """
 import argparse
 import datetime
+import getpass
 import json
 import os
 import pathlib
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
 
 AQUI = pathlib.Path(__file__).resolve().parent
 APP = "com.juanocampo.segundomonitor"
 IPA = "https://github.com/juanocampogtr/segundo-monitor-ipad/releases/download/ipad/SegundoMonitor-sin-firmar.ipa"
-CREDENCIALES = pathlib.Path(r"C:\TabletaPencil\app-ipad\credentials.json")
+FIRMA = pathlib.Path(r"C:\TabletaPencil\firma")
 
 
 class Falta(Exception):
@@ -50,14 +53,96 @@ def buscar_perfil(carpetas):
     return ruta, perfil
 
 
-def leer_credenciales(ruta):
-    if not ruta.exists():
-        raise Falta(f"No encontré {ruta}. Falta descargar el certificado desde Expo.")
-    c = json.loads(ruta.read_text("utf-8"))["ios"]["distributionCertificate"]
-    p12 = ruta.parent / c["path"]
-    if not p12.exists():
-        raise Falta(f"No encontré el certificado {p12}")
-    return p12, c["password"]
+def _cargar(p12, clave):
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    try:
+        llave, cert, _ = pkcs12.load_key_and_certificates(p12.read_bytes(), clave.encode() if clave else None)
+        return cert if llave else None
+    except ValueError:
+        return None
+
+
+def _textos(contenido):
+    """Posibles contrasenas dentro de un archivo pequeno de texto o json."""
+    try:
+        texto = contenido.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return []
+    salida = []
+
+    def recorrer(o):
+        if isinstance(o, dict):
+            for v in o.values():
+                recorrer(v)
+        elif isinstance(o, list):
+            for v in o:
+                recorrer(v)
+        elif isinstance(o, str):
+            salida.append(o)
+
+    try:
+        recorrer(json.loads(texto))
+    except ValueError:
+        for linea in texto.splitlines():
+            salida += [linea.strip(), linea.split(":", 1)[-1].strip(), linea.split("=", 1)[-1].strip()]
+    return [t for t in salida if 0 < len(t) < 200]
+
+
+def privada(carpeta):
+    """Carpeta que solo puede abrir tu usuario de Windows."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        quien = os.environ.get("USERDOMAIN", ".") + "\\" + os.environ["USERNAME"]
+        r = subprocess.run(["icacls", str(carpeta), "/inheritance:r", "/grant:r", f"{quien}:(OI)(CI)F"], capture_output=True)
+        if r.returncode:
+            raise Falta(f"No pude proteger la carpeta {carpeta}")
+
+
+def preparar_certificado(firma, descargas, huellas):
+    """Deja el certificado en `firma`. Lo busca en Descargas la primera vez y lo quita de ahi."""
+    p12, clave_txt = firma / "certificado.p12", firma / "clave.txt"
+    if p12.exists() and clave_txt.exists():
+        clave = clave_txt.read_text("utf-8")
+        if _cargar(p12, clave):
+            return p12, clave
+    candidatos = []
+    for c in descargas:
+        for r in [*c.glob("*.p12"), *c.glob("*.zip")]:
+            if r.suffix == ".p12" or (r.stat().st_size < 1_000_000 and zipfile.is_zipfile(r)):
+                candidatos.append(r)
+    for origen in sorted(candidatos, key=lambda r: r.stat().st_mtime, reverse=True):
+        posibles = [""]
+        if origen.suffix == ".zip":
+            with zipfile.ZipFile(origen) as z:
+                n = next((i for i in z.infolist() if i.filename.lower().endswith(".p12")), None)
+                if not n:
+                    continue
+                datos = z.read(n)
+                for i in z.infolist():
+                    if i is not n and i.file_size < 20_000:
+                        posibles += _textos(z.read(i))
+        else:
+            datos = origen.read_bytes()
+        privada(firma)
+        p12.write_bytes(datos)
+        clave = next((c for c in posibles if _cargar(p12, c)), None)
+        if clave is None:
+            print(f"     El certificado «{origen.name}» tiene contraseña. En Expo la ves en el menú del certificado.")
+            print("     Escríbela aquí (no se ve mientras escribes) y pulsa Enter.")
+            clave = getpass.getpass("     Contraseña: ").strip()
+        cert = _cargar(p12, clave)
+        if not cert:
+            p12.unlink()
+            raise Falta("Esa contraseña no abre el certificado.")
+        from cryptography.hazmat.primitives.serialization import Encoding
+        if cert.public_bytes(Encoding.DER) not in huellas:
+            p12.unlink()
+            continue
+        clave_txt.write_text(clave, "utf-8")
+        origen.unlink()
+        print(f"     Certificado guardado en {firma} y borrado de Descargas.")
+        return p12, clave
+    raise Falta("No encontré en Descargas el certificado de Expo que corresponde a este perfil.")
 
 
 def firmar(zsign, ipa, p12, clave, perfil, salida):
@@ -69,19 +154,21 @@ def firmar(zsign, ipa, p12, clave, perfil, salida):
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("--credenciales", type=pathlib.Path, default=CREDENCIALES)
+    a.add_argument("--firma", type=pathlib.Path, default=FIRMA)
     a.add_argument("--perfiles", type=pathlib.Path, action="append")
     a.add_argument("--zsign", type=pathlib.Path, default=AQUI / "zsign.exe")
     a.add_argument("--ipa", type=pathlib.Path)
     a.add_argument("--salida", type=pathlib.Path)
     a.add_argument("--solo-firmar", action="store_true")
     a = a.parse_args()
-    carpetas = a.perfiles or [AQUI, pathlib.Path.home() / "Downloads", pathlib.Path.home() / "OneDrive" / "Downloads"]
+    carpetas = a.perfiles or [pathlib.Path.home() / "Downloads", pathlib.Path.home() / "OneDrive" / "Downloads", AQUI]
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
         print("1/4  Buscando tu certificado y el perfil del iPad...")
-        p12, clave = leer_credenciales(a.credenciales)
-        perfil, datos = buscar_perfil(carpetas)
+        perfil, datos = buscar_perfil([a.firma, *carpetas])
+        p12, clave = preparar_certificado(a.firma, carpetas, datos["DeveloperCertificates"])
+        if perfil.parent != a.firma:
+            perfil = shutil.move(perfil, a.firma / "segundo-monitor.mobileprovision")
         print(f"     Perfil «{datos['Name']}», vence el {datos['ExpirationDate']:%d/%m/%Y}")
         ipa = a.ipa
         if not ipa:

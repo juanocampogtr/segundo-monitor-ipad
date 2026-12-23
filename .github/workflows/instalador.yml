@@ -25,7 +25,7 @@ jobs:
         with: {python-version: "3.13"}
       - name: Firmar de prueba con un certificado inventado
         shell: bash
-        run: bash instalador/prueba.sh instalador/zsign.exe
+        run: pip install -q cryptography && bash instalador/prueba.sh instalador/zsign.exe
       - name: La primera ejecucion prepara bien el entorno
         shell: cmd
         run: |

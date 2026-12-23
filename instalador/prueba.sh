@@ -6,9 +6,9 @@ Z=$(realpath "$1"); AQUI=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); cd "$T"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=CA de prueba/O=Prueba/C=US" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout k.pem -out c.csr -subj "/CN=iPhone Distribution: Prueba (AAAAAAAAAA)/OU=AAAAAAAAAA/O=Prueba/C=US" 2>/dev/null
 openssl x509 -req -in c.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out c.pem -days 30 2>/dev/null
-mkdir -p cred perfiles Payload/P.app
+mkdir -p cred descargas Payload/P.app
 openssl pkcs12 -export -inkey k.pem -in c.pem -certfile ca.pem -out cred/d.p12 -passout pass:secreta
-echo '{"ios":{"distributionCertificate":{"path":"cred/d.p12","password":"secreta"}}}' > credentials.json
+echo '{"password":"secreta"}' > cred/datos.json; python -c "import shutil; shutil.make_archive('descargas/cert','zip','cred'); shutil.make_archive('descargas/otro','zip','Payload')"
 python - <<'P'
 import plistlib,datetime as d,subprocess,struct
 der=subprocess.run(["openssl","x509","-in","c.pem","-outform","DER"],capture_output=True,check=True).stdout
@@ -27,8 +27,10 @@ with zipfile.ZipFile("a.ipa","w") as z:
     for r,_,fs in os.walk("Payload"):
         for f in fs: z.write(os.path.join(r,f))
 P
-openssl smime -sign -binary -nodetach -in p.plist -signer c.pem -inkey k.pem -outform DER -out perfiles/x.mobileprovision
-python "$AQUI/instalar.py" --credenciales credentials.json --perfiles perfiles --zsign "$Z" --ipa a.ipa --salida f.ipa --solo-firmar
+openssl smime -sign -binary -nodetach -in p.plist -signer c.pem -inkey k.pem -outform DER -out descargas/x.mobileprovision
+python "$AQUI/instalar.py" --firma firma --perfiles descargas --zsign "$Z" --ipa a.ipa --salida f.ipa --solo-firmar
+[ ! -e descargas/cert.zip ] && [ -e descargas/otro.zip ] && [ ! -e descargas/x.mobileprovision ]
+rm f.ipa; python "$AQUI/instalar.py" --firma firma --perfiles descargas --zsign "$Z" --ipa a.ipa --salida f.ipa --solo-firmar   # la segunda vez usa lo ya guardado
 python - <<'P'
 import zipfile
 z=zipfile.ZipFile("f.ipa"); n=z.namelist(); print(n)
