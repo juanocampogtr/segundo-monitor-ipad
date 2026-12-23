@@ -1,0 +1,27 @@
+name: Monitor virtual
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["pc/preparar_monitor.ps1", "pc/segundo_monitor/pantallas.py", "pc/segundo_monitor/entrada.py", "pc/tests/monitor_virtual.py", ".github/workflows/monitor-virtual.yml"]
+permissions: {contents: read}
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults: {run: {shell: pwsh, working-directory: pc}}
+    env: {PYTHONUTF8: "1", GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - name: Que instala el paquete oficial
+        run: |
+          gh release view -R VirtualDrivers/Virtual-Display-Driver --json tagName,assets --jq '.tagName, .assets[].name'
+          winget --version
+          winget show --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements
+          winget install --id VirtualDrivers.Virtual-Display-Driver -e --accept-source-agreements --accept-package-agreements --disable-interactivity
+          Get-PnpDevice -Class Display | Format-List FriendlyName, InstanceId, HardwareID, Status
+          Get-ChildItem C:\VirtualDisplayDriver -ErrorAction SilentlyContinue
+          Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages", "$env:ProgramFiles" -Filter "*irtual*" -ErrorAction SilentlyContinue | % { $_.FullName; Get-ChildItem $_.FullName -Recurse | Select -First 40 | % FullName }
+          exit 0
