@@ -115,8 +115,8 @@ pathlib.Path("demo.h264").write_bytes(salida)
 dur = ip.cuadros[fin - 1][0] - ip.cuadros[inicio][0]
 fps = (fin - inicio) / dur
 print(f"{fin - inicio} cuadros en {dur:.1f} s = {fps:.1f} fps")
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", f"{fps:.3f}", "-i", "demo.h264",
-                "-vf", f"trim=start_frame={inicio},setpts=PTS-STARTPTS,scale=1440:-2", "-c:v", "libx264", "-crf", "24",
+subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "demo.h264",
+                "-vf", f"trim=start_frame={inicio},setpts=N/({fps:.3f}*TB),scale=1440:-2", "-r", "30", "-c:v", "libx264", "-crf", "24",
                 "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "demo.mp4"], check=True)
 _, tipo, presion, corrido = titulo.split()
 assert tipo == "pen" and float(presion) > .8, "el lapiz no llego con presion"

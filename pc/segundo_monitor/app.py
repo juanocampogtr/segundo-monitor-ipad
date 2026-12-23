@@ -60,6 +60,8 @@ def ventana(aj):
     raiz = tk.Tk()
     raiz.title("Segundo Monitor")
     raiz.resizable(False, False)
+    if sys.platform == "win32" and recurso("icono.ico").exists():
+        raiz.iconbitmap(default=str(recurso("icono.ico")))
     escala = raiz.winfo_fpixels("1i") / 96
     px = lambda n: round(n * escala)
     if "vista" in ttk.Style().theme_names():

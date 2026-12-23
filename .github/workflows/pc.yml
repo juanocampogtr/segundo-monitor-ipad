@@ -29,7 +29,7 @@ jobs:
         run: python tests/captura_real.py
       - name: Empaquetar
         run: |
-          pyinstaller --noconfirm --windowed --name SegundoMonitor --icon icono.ico --add-binary "ffmpeg.exe;." --add-data "preparar_monitor.ps1;." --add-data "LICENCIA-FFMPEG.txt;." main.py
+          pyinstaller --noconfirm --windowed --name SegundoMonitor --icon icono.ico --add-binary "ffmpeg.exe;." --add-data "preparar_monitor.ps1;." --add-data "icono.ico;." --add-data "LICENCIA-FFMPEG.txt;." main.py
       - name: Abrir el programa empaquetado
         shell: pwsh
         run: |
