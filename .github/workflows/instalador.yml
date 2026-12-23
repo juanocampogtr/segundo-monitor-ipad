@@ -1,0 +1,42 @@
+name: Instalador
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["instalador/**", ".github/workflows/instalador.yml"]
+permissions: {contents: write}
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with: {repository: zhlynn/zsign, ref: 9299685bab7ef99827e06e5dfda93af747386590, path: zsign}
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compilar la herramienta de firma (zsign 1.1.3)
+        shell: pwsh
+        run: |
+          msbuild zsign\build\windows\vs2022\zsign.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+          Copy-Item zsign\build\windows\vs2022\x64\Release\zsign.exe instalador
+          Copy-Item zsign\LICENSE instalador\LICENCIA-ZSIGN.txt
+          instalador\zsign.exe -v
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - name: Firmar de prueba con un certificado inventado
+        shell: bash
+        run: bash instalador/prueba.sh instalador/zsign.exe
+      - name: La primera ejecucion prepara bien el entorno
+        shell: cmd
+        run: |
+          cd instalador
+          echo.| call "Instalar en iPad.bat"
+          entorno\Scripts\python -m pymobiledevice3 apps install --help
+          rmdir /s /q entorno
+      - name: Publicar
+        shell: bash
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          rm -rf instalador/prueba.sh instalador/__pycache__ && mv instalador InstalarEnIPad && 7z a InstalarEnIPad.zip InstalarEnIPad > /dev/null
+          gh release view ipad >/dev/null 2>&1 || gh release create ipad --title "App del iPad (sin firmar)" --notes "Se firma e instala desde el PC con InstalarEnIPad."
+          gh release upload ipad InstalarEnIPad.zip --clobber
