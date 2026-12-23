@@ -58,7 +58,7 @@ def ventana(aj):
     motor = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
 
     raiz = tk.Tk()
-    raiz.title("Segundo Monitor")
+    raiz.title(f"Segundo Monitor {__version__}")
     raiz.resizable(False, False)
     if sys.platform == "win32" and recurso("icono.ico").exists():
         raiz.iconbitmap(default=str(recurso("icono.ico")))

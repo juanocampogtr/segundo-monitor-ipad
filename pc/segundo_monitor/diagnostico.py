@@ -104,7 +104,8 @@ def correr(ffmpeg, avisar=lambda t: None):
                            f"(los peores {saltos[int(len(saltos) * .95)]:.1f}), {sum(pesos) // len(pesos) // 1000} KB por cuadro, "
                            f"arranca en {arranque:.1f} s")
                 except captura.ErrorCaptura:
-                    anotar(f"  {nombre}: no disponible")
+                    motivo = next((u for u in c.ultimas if "rror" in u or "nvalid" in u or "upport" in u), "")
+                    anotar(f"  {nombre}: no disponible. {motivo[:160]}")
     finally:
         if animacion:
             animacion.kill()

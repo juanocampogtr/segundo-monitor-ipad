@@ -226,4 +226,16 @@ def test_opciones_segun_gpu():
     base = dict(nombre="x", x=0, y=0, ancho=2160, alto=1620, salida=1, adaptador=0)
     n = [o[0] for o in captura.opciones({**base, "fabricante": captura.NVIDIA}, 40, 60)]
     a = [o[0] for o in captura.opciones({**base, "fabricante": captura.AMD}, 40, 60)]
-    assert n[:2] == ["NVIDIA al instante", "NVIDIA directo"] and a[0] == "AMD directo" and n[-1] == a[-1] == "compatible"
+    assert n[::2][:2] == ["NVIDIA al instante", "NVIDIA directo"] and a[0] == "AMD directo" and n[-1] == a[-1] == "compatible"
+
+
+@necesita_ffmpeg
+def test_nivel_corregido_en_la_cabecera():
+    base = dict(nombre="x", x=0, y=0, ancho=2160, alto=1620, salida=1, adaptador=0, fabricante=captura.NVIDIA)
+    args = captura.opciones(base, 40, 60)[0][1]
+    filtro = args[args.index("-bsf:v"):][:2]
+    fuente = ["-f", "lavfi", "-i", "testsrc2=size=640x480:rate=240", "-c:v", "libx264", "-preset", "ultrafast",
+              "-tune", "zerolatency", "-level", "6.0", *filtro]
+    with captura.Captura("ffmpeg", fuente) as c:
+        tipo, _, avcc = next(iter(c))
+    assert tipo == "config" and avcc[3] == 52 and avcc[8 + 3] == 52

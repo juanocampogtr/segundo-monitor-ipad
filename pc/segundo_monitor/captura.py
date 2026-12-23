@@ -52,18 +52,21 @@ def _codificador(nombre, mbps, fps):
     return ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", *tasa, *comun]
 
 
-def _nvidia_al_instante(monitor, mbps, fps):
+def _nvidia_al_instante(monitor, mbps, fps, veces):
     """Entrega cada cuadro en cuanto Windows lo dibuja, en vez de despertarse a intervalos fijos
     (el reloj de Windows es impreciso y se saltaba cuadros). Con la imagen quieta no manda nada,
     asi que la calidad es constante y no depende de cuadros posteriores."""
-    ritmo = fps * 4
+    ritmo = fps * veces
     cq = {20: 27, 40: 23}.get(mbps, 19)
-    tope = mbps * 2 * ritmo // fps  # el codificador reparte por `ritmo`, no por los cuadros reales
+    # El codificador reparte por `ritmo`, no por los cuadros reales. 240M: lo que admite el nivel 5.2.
+    tope = min(240, mbps * 2 * veces)
     return ["-init_hw_device", f"d3d11va=dx:{monitor['adaptador']}", "-filter_hw_device", "dx",
             "-filter_complex", f"ddagrab=output_idx={monitor['salida']}:framerate={ritmo}:draw_mouse=1:dup_frames=0",
             "-fps_mode", "passthrough", "-c:v", "h264_nvenc", "-preset", "p3", "-tune", "ull", "-delay", "0",
-            "-zerolatency", "1", "-profile:v", "high", "-level", "5.2", "-rc", "vbr", "-cq", str(cq), "-b:v", "0", "-maxrate", f"{tope}M",
-            "-bufsize", f"{mbps * 2 * 1000 // fps}k", "-bf", "0", "-g", "1200"]
+            "-zerolatency", "1", "-profile:v", "high", "-rc", "vbr", "-cq", str(cq), "-b:v", "0", "-maxrate", f"{tope}M",
+            "-bufsize", f"{mbps * 2 * 1000 // fps}k", "-bf", "0", "-g", "1200",
+            # NVENC anota el nivel segun `ritmo`; los cuadros reales son 60 y caben en 5.2, que el iPad decodifica.
+            "-bsf:v", "h264_metadata=level=5.2"]
 
 
 def opciones(monitor, mbps, fps):
@@ -86,7 +89,8 @@ def opciones(monitor, mbps, fps):
     lista.append(("compatible", gdi + ["-vf", "format=yuv420p"], "libx264"))
     salida = [(n, e + _codificador(c, mbps, fps)) for n, e, c in lista]
     if monitor.get("salida") is not None and monitor["fabricante"] == NVIDIA:
-        salida.insert(0, ("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps)))
+        salida[:0] = [("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps, 4)),
+                      ("NVIDIA al instante (120)", _nvidia_al_instante(monitor, mbps, fps, 2))]
     return salida
 
 
