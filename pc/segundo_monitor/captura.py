@@ -52,6 +52,20 @@ def _codificador(nombre, mbps, fps):
     return ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", *tasa, *comun]
 
 
+def _nvidia_al_instante(monitor, mbps, fps):
+    """Entrega cada cuadro en cuanto Windows lo dibuja, en vez de despertarse a intervalos fijos
+    (el reloj de Windows es impreciso y se saltaba cuadros). Con la imagen quieta no manda nada,
+    asi que la calidad es constante y no depende de cuadros posteriores."""
+    ritmo = fps * 4
+    cq = {20: 27, 40: 23}.get(mbps, 19)
+    tope = mbps * 2 * ritmo // fps  # el codificador reparte por `ritmo`, no por los cuadros reales
+    return ["-init_hw_device", f"d3d11va=dx:{monitor['adaptador']}", "-filter_hw_device", "dx",
+            "-filter_complex", f"ddagrab=output_idx={monitor['salida']}:framerate={ritmo}:draw_mouse=1:dup_frames=0",
+            "-fps_mode", "passthrough", "-c:v", "h264_nvenc", "-preset", "p3", "-tune", "ull", "-delay", "0",
+            "-zerolatency", "1", "-profile:v", "high", "-level", "5.2", "-rc", "vbr", "-cq", str(cq), "-b:v", "0", "-maxrate", f"{tope}M",
+            "-bufsize", f"{mbps * 2 * 1000 // fps}k", "-bf", "0", "-g", "1200"]
+
+
 def opciones(monitor, mbps, fps):
     """Formas de capturar el monitor, de la mejor a la mas compatible: (nombre, argumentos)."""
     lista = []
@@ -70,7 +84,10 @@ def opciones(monitor, mbps, fps):
            "-video_size", f"{monitor['ancho']}x{monitor['alto']}", "-i", "desktop"]
     lista.append(("compatible con NVIDIA", gdi, "h264_nvenc"))
     lista.append(("compatible", gdi + ["-vf", "format=yuv420p"], "libx264"))
-    return [(n, e + _codificador(c, mbps, fps)) for n, e, c in lista]
+    salida = [(n, e + _codificador(c, mbps, fps)) for n, e, c in lista]
+    if monitor.get("salida") is not None and monitor["fabricante"] == NVIDIA:
+        salida.insert(0, ("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps)))
+    return salida
 
 
 def opciones_prueba(ancho, alto, mbps, fps, archivo=None):

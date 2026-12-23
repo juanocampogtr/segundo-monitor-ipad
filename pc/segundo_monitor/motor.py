@@ -26,7 +26,7 @@ class Motor:
         self.reiniciar_ev = threading.Event()
         self.cap = None
         self.preferida = {}
-        self.stats = dict(fps=0, ms=0, metodo="", mbps=0)
+        self.stats = dict(fps=0, ms=0, metodo="", mbps=0, ultimo=0.0)
         self.toques_recibidos = 0
         self.estado = None
 
@@ -225,6 +225,7 @@ class _Sesion:
         self.numero = 0
         self.entrada = None
         self.t_stats, self.n_stats, self.b_stats, self.ms = time.monotonic(), 0, 0, []
+        self.ultimo = self.t_stats
 
     def entrada_para(self, monitor):
         modo = self.m.aj.get("dedo", "tactil")
@@ -278,6 +279,9 @@ class _Sesion:
             return
         self.cupo.release()
         ahora = time.monotonic()
+        if ahora - self.ultimo > 0.25:  # la imagen estuvo quieta: ese rato no cuenta para los fps
+            self.t_stats, self.n_stats, self.b_stats, self.ms = ahora, 0, 0, []
+        self.ultimo = self.m.stats["ultimo"] = ahora
         self.n_stats += 1
         self.ms.append((time.perf_counter() - t) * 1000)
         if (d := ahora - self.t_stats) >= 1:

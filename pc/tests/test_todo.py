@@ -226,4 +226,4 @@ def test_opciones_segun_gpu():
     base = dict(nombre="x", x=0, y=0, ancho=2160, alto=1620, salida=1, adaptador=0)
     n = [o[0] for o in captura.opciones({**base, "fabricante": captura.NVIDIA}, 40, 60)]
     a = [o[0] for o in captura.opciones({**base, "fabricante": captura.AMD}, 40, 60)]
-    assert n[0] == "NVIDIA directo" and a[0] == "AMD directo" and n[-1] == a[-1] == "compatible"
+    assert n[:2] == ["NVIDIA al instante", "NVIDIA directo"] and a[0] == "AMD directo" and n[-1] == a[-1] == "compatible"

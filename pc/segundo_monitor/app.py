@@ -184,7 +184,8 @@ def ventana(aj):
             titulo["text"], detalle["text"] = t, d or estado[1]
         if estado[0] == "conectado":
             s = motor.stats
-            detalle["text"] = f"{estado[1]}  ·  {s['fps']} fps  ·  {s['ms']} ms por el cable  ·  {s['metodo']}"
+            quieta = "  (imagen quieta)" if time.monotonic() - s["ultimo"] > 1.5 else ""
+            detalle["text"] = f"{estado[1]}  ·  {s['fps']} fps{quieta}  ·  {s['ms']} ms por el cable  ·  {s['metodo']}"
         raiz.after(300, tic)
 
     def cerrar():
@@ -217,6 +218,7 @@ def main():
     p = argparse.ArgumentParser(description=f"Segundo Monitor {__version__}")
     p.add_argument("--consola", action="store_true", help="sin ventana")
     p.add_argument("--listar", action="store_true", help="muestra los monitores y termina")
+    p.add_argument("--animar", help=argparse.SUPPRESS)
     p.add_argument("--diagnostico", action="store_true", help="prueba cable, monitor y captura")
     p.add_argument("--tcp", help="equipo:puerto en vez del cable (desarrollo)")
     p.add_argument("--prueba", nargs="?", const=True, default=False, help="envia una imagen de prueba o un archivo de video")
@@ -232,6 +234,9 @@ def main():
     aj = cargar()
     if a.listar:
         print(json.dumps(pantallas.listar(), indent=2, ensure_ascii=False))
+        return 0
+    if a.animar:
+        diagnostico.animar(*map(int, a.animar.split(",")))
         return 0
     if a.diagnostico:
         print(diagnostico.correr(ruta_ffmpeg()))
