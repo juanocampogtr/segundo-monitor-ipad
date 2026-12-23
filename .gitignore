@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+*.xcodeproj
+ipad/Info.plist
+build/
+dist/
+*.spec
+*.p8

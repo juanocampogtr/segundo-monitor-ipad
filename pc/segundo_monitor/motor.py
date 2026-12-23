@@ -1,0 +1,285 @@
+"""Une cable, captura y entrada. Se reconecta solo hasta que lo detengas."""
+import collections
+import json
+import logging
+import socket
+import threading
+import time
+
+from . import __version__, captura, entrada, pantallas, protocolo as P, usbmux
+
+log = logging.getLogger("segundo_monitor")
+CALIDADES = {"Fluida": 20, "Equilibrada": 40, "Máxima": 80}
+EN_VUELO = 4  # cuadros enviados sin confirmar; limita el retraso acumulado
+
+
+class SinMonitor(Exception):
+    pass
+
+
+class Motor:
+    def __init__(self, ajustes, ffmpeg="ffmpeg", tcp=None, prueba=False, al_cambiar=None, sistema=None):
+        self.aj, self.ffmpeg, self.tcp, self.prueba = ajustes, ffmpeg, tcp, prueba
+        self.al_cambiar = al_cambiar or (lambda *_: None)
+        self.sistema = sistema
+        self.parar_ev = threading.Event()
+        self.reiniciar_ev = threading.Event()
+        self.cap = None
+        self.preferida = {}
+        self.stats = dict(fps=0, ms=0, metodo="", mbps=0)
+        self.toques_recibidos = 0
+        self.estado = None
+
+    def _estado(self, clave, detalle=""):
+        if (clave, detalle) != self.estado:
+            self.estado = (clave, detalle)
+            log.info("%s %s", clave, detalle)
+            self.al_cambiar(clave, detalle)
+
+    def iniciar(self):
+        self.hilo = threading.Thread(target=self.correr, daemon=True)
+        self.hilo.start()
+
+    def detener(self):
+        self.parar_ev.set()
+        self._cortar_captura()
+        self.hilo.join(8)
+
+    def aplicar_ajustes(self):
+        """Vuelve a empezar la captura con los ajustes nuevos, sin soltar el iPad."""
+        self.preferida.clear()
+        self.reiniciar_ev.set()
+        self._cortar_captura()
+
+    def _cortar_captura(self):
+        c = self.cap
+        if c and c.p.poll() is None:
+            c.p.kill()
+
+    # ---------- conexion ----------
+    def _conectar(self):
+        if self.tcp:
+            try:
+                return socket.create_connection(self.tcp, 2)
+            except OSError as e:
+                raise usbmux.SinApp(str(e)) from e
+        ids = usbmux.dispositivos()
+        if not ids:
+            return None
+        ultimo = None
+        for i in ids:
+            try:
+                return usbmux.conectar(i, P.PUERTO)
+            except usbmux.SinApp as e:
+                ultimo = e
+        raise ultimo
+
+    def correr(self):
+        while not self.parar_ev.is_set():
+            espera = 1.0
+            try:
+                sock = self._conectar()
+                if sock is None:
+                    self._estado("sin_ipad")
+                else:
+                    with sock:
+                        self._sesion(sock)
+                    self._estado("desconectado")
+            except usbmux.SinServicio:
+                self._estado("sin_servicio")
+                espera = 3
+            except usbmux.SinApp:
+                self._estado("sin_app")
+            except SinMonitor as e:
+                self._estado("sin_monitor", str(e))
+                espera = 3
+            except (OSError, ValueError, captura.ErrorCaptura) as e:
+                log.info("sesion terminada: %r", e)
+                if isinstance(e, captura.ErrorCaptura):
+                    self._estado("error", str(e))
+                    espera = 3
+                else:
+                    self._estado("desconectado")
+            except Exception:
+                log.exception("fallo inesperado")
+                self._estado("error", "Fallo inesperado; mira el registro")
+                espera = 3
+            self.parar_ev.wait(espera)
+
+    # ---------- sesion ----------
+    def _monitor(self, ancho, alto):
+        if self.prueba:
+            return dict(nombre="prueba", x=0, y=0, ancho=ancho, alto=alto, virtual=False)
+        lista = pantallas.listar()
+        m = next((m for m in lista if m["nombre"] == self.aj.get("monitor")), None)
+        if m is None:
+            m = (next((m for m in lista if m["virtual"]), None)
+                 or next((m for m in lista if not m["principal"]), None))
+        if m is None:
+            raise SinMonitor("Windows no tiene un segundo monitor")
+        if m["virtual"]:
+            pos = self.aj.get("posicion")
+            m = pantallas.encender(m["nombre"], ancho, alto, tuple(pos) if pos else None)
+            if m is None:
+                raise SinMonitor("No se pudo encender el monitor virtual")
+        return m
+
+    def _sesion(self, sock):
+        sock.settimeout(5)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 256 * 1024)
+        if sock.family == socket.AF_INET:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.sendall(P.empacar_json(P.HOLA_PC, {"version": P.VERSION, "programa": __version__}))
+        tipo, datos = P.leer(sock)
+        if tipo != P.HOLA_IPAD:
+            raise P.Cerrado("saludo inesperado")
+        hola = json.loads(datos)
+        if hola.get("version") != P.VERSION:
+            raise captura.ErrorCaptura("La app del iPad y la del PC son de versiones distintas")
+        sock.settimeout(None)
+        s = _Sesion(self, sock)
+        monitor = None
+        try:
+            lector = threading.Thread(target=s.leer, daemon=True)
+            lector.start()
+            while not s.fin.is_set() and not self.parar_ev.is_set():
+                self.reiniciar_ev.clear()
+                try:
+                    monitor = self._monitor(int(hola["ancho"]), int(hola["alto"]))
+                except SinMonitor as e:
+                    sock.sendall(P.empacar(P.AVISO, f"{e}. Revisa el programa del PC.".encode()))
+                    self._estado("sin_monitor", str(e))
+                    s.fin.wait(3)
+                    continue
+                s.entrada_para(monitor)
+                self._transmitir(s, monitor)
+        finally:
+            s.fin.set()
+            self._cortar_captura()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            if s.entrada:
+                s.entrada.cerrar()
+            if monitor and monitor.get("virtual") and self.aj.get("apagar_virtual", True):
+                pos = pantallas.apagar(monitor["nombre"])
+                if pos:
+                    self.aj["posicion"] = list(pos)
+
+    def _transmitir(self, s, monitor):
+        mbps, fps = CALIDADES.get(self.aj.get("calidad"), 40), 60
+        if self.prueba:
+            ops = captura.opciones_prueba(monitor["ancho"], monitor["alto"], min(mbps, 20), 30)
+        else:
+            ops = captura.opciones(monitor, mbps, fps)
+        clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("adaptador"))
+        ops.sort(key=lambda o: o[0] != self.preferida.get(clave))
+        ultimo = ""
+        for nombre, args in ops:
+            if s.fin.is_set() or self.parar_ev.is_set() or self.reiniciar_ev.is_set():
+                return
+            log.info("captura: probando %s", nombre)
+            enviados, inicio = 0, time.monotonic()
+            with captura.Captura(self.ffmpeg, args, log) as cap:
+                self.cap = cap
+                # Un metodo que no entrega nada en 8 s se descarta.
+                guardia = threading.Timer(8, self._cortar_captura)
+                guardia.start()
+                try:
+                    for tipo, es_clave, datos in cap:
+                        if tipo == "config":
+                            s.enviar(P.empacar(P.CONFIG, datos))
+                            continue
+                        guardia.cancel()
+                        if not enviados:
+                            self.preferida[clave] = nombre
+                            self.stats["metodo"] = nombre
+                            self._estado("conectado", f"{monitor['ancho']} × {monitor['alto']}")
+                        s.cuadro(es_clave, datos)
+                        enviados += 1
+                except captura.ErrorCaptura as e:
+                    ultimo = str(e)
+                    log.info("captura %s: %s %s", nombre, e, list(cap.ultimas)[-3:])
+                finally:
+                    guardia.cancel()
+                    self.cap = None
+            if enviados:
+                # Ya funcionaba: cambio de resolucion, pantalla de permisos, etc. Se retoma igual.
+                if time.monotonic() - inicio < 2:
+                    s.fin.wait(1)
+                return
+        if not (s.fin.is_set() or self.parar_ev.is_set() or self.reiniciar_ev.is_set()):
+            self.preferida.pop(clave, None)
+            raise captura.ErrorCaptura(f"No se pudo capturar el monitor ({ultimo})")
+
+
+class _Sesion:
+    def __init__(self, motor, sock):
+        self.m, self.sock = motor, sock
+        self.fin = threading.Event()
+        self.cupo = threading.Semaphore(EN_VUELO)
+        self.salidas = collections.OrderedDict()
+        self.candado = threading.Lock()
+        self.numero = 0
+        self.entrada = None
+        self.t_stats, self.n_stats, self.b_stats, self.ms = time.monotonic(), 0, 0, []
+
+    def entrada_para(self, monitor):
+        modo = self.m.aj.get("dedo", "tactil")
+        if self.entrada and (self.entrada.zona, self.entrada.modo) == (monitor, modo):
+            return
+        if self.entrada:
+            self.entrada.cerrar()
+        self.entrada = entrada.Entrada(monitor, modo, self.m.sistema, log)
+
+    def enviar(self, datos):
+        try:
+            self.sock.sendall(datos)
+        except OSError:
+            self.fin.set()
+            raise
+
+    def cuadro(self, clave, datos):
+        if not self.cupo.acquire(timeout=5) or self.fin.is_set():
+            self.fin.set()
+            raise P.Cerrado("el iPad dejo de responder")
+        self.numero = (self.numero + 1) & 0xFFFFFFFF
+        with self.candado:
+            self.salidas[self.numero] = time.perf_counter()
+        self.enviar(P.empacar(P.CUADRO, self.numero.to_bytes(4, "big") + bytes([clave]) + datos))
+        self.b_stats += len(datos)
+
+    def leer(self):
+        try:
+            while not self.fin.is_set():
+                tipo, datos = P.leer(self.sock)
+                if tipo == P.RECIBIDO:
+                    self._confirmar(int.from_bytes(datos, "big"))
+                elif tipo == P.TOQUES:
+                    self.m.toques_recibidos += 1
+                    if self.entrada:
+                        self.entrada.recibir(P.leer_toques(datos))
+                elif tipo == P.PEDIR_CLAVE:
+                    self.m._cortar_captura()
+        except Exception as e:
+            log.info("el iPad se desconecto: %r", e)
+        finally:
+            self.fin.set()
+            for _ in range(EN_VUELO):
+                self.cupo.release()
+            self.m._cortar_captura()
+
+    def _confirmar(self, numero):
+        with self.candado:
+            t = self.salidas.pop(numero, None)
+        if t is None:
+            return
+        self.cupo.release()
+        ahora = time.monotonic()
+        self.n_stats += 1
+        self.ms.append((time.perf_counter() - t) * 1000)
+        if (d := ahora - self.t_stats) >= 1:
+            self.m.stats.update(fps=round(self.n_stats / d), ms=round(sorted(self.ms)[len(self.ms) // 2], 1),
+                                mbps=round(self.b_stats * 8 / d / 1e6, 1))
+            self.t_stats, self.n_stats, self.b_stats, self.ms = ahora, 0, 0, []

@@ -1,0 +1,52 @@
+name: SegundoMonitor
+options:
+  bundleIdPrefix: com.juanocampo
+  deploymentTarget: {iOS: "15.0"}
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "2"
+targets:
+  SegundoMonitor:
+    type: application
+    platform: iOS
+    sources: [Sources, Assets.xcassets]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.juanocampo.segundomonitor
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Segundo Monitor
+        CFBundleDevelopmentRegion: es
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {UIColorName: Fondo}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: true
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Principal
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{target: SegundoMonitor}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.juanocampo.segundomonitor.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  SegundoMonitor:
+    build: {targets: {SegundoMonitor: all, UITests: [test]}}
+    test: {targets: [UITests]}
+    archive: {config: Release}

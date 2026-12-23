@@ -1,0 +1,52 @@
+name: PC
+on:
+  push:
+    branches: [main]
+    paths: ["pc/**", ".github/workflows/pc.yml"]
+  workflow_dispatch:
+permissions: {contents: write}
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: {run: {working-directory: pc}}
+    env: {PYTHONUTF8: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - name: Descargar ffmpeg
+        shell: bash
+        run: |
+          curl -fsSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip
+          7z e ff.zip -off "*/bin/ffmpeg.exe" "*/LICENSE.txt" -r -y > /dev/null
+          mv ff/ffmpeg.exe . && mv ff/LICENSE.txt LICENCIA-FFMPEG.txt
+          ./ffmpeg.exe -version | head -1
+          cygpath -w "$PWD" >> "$GITHUB_PATH"
+      - run: pip install pytest pyinstaller
+      - run: python -m pytest -q tests
+      - name: Captura real de Windows
+        run: python tests/captura_real.py
+      - name: Empaquetar
+        run: |
+          pyinstaller --noconfirm --windowed --name SegundoMonitor --icon icono.ico --add-binary "ffmpeg.exe;." --add-data "preparar_monitor.ps1;." --add-data "LICENCIA-FFMPEG.txt;." main.py
+      - name: Abrir el programa empaquetado
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/SegundoMonitor/SegundoMonitor.exe -PassThru
+          Start-Sleep 12
+          python tests/foto.py ventana.png
+          if ($p.HasExited) { throw "se cerro solo" }
+          Get-Content "$env:LOCALAPPDATA/SegundoMonitor/registro.txt" -Tail 15
+          $p.CloseMainWindow() | Out-Null
+          if (-not $p.WaitForExit(12000)) { throw "no cerro bien" }
+          Compress-Archive dist/SegundoMonitor SegundoMonitor-Windows.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: fotos-pc, path: "pc/*.png", if-no-files-found: ignore}
+      - name: Publicar
+        shell: bash
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release view pc >/dev/null 2>&1 || gh release create pc --title "Programa para Windows" --notes "Descarga SegundoMonitor-Windows.zip, descomprímelo y abre SegundoMonitor.exe."
+          gh release upload pc SegundoMonitor-Windows.zip --clobber

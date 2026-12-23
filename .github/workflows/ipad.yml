@@ -1,0 +1,84 @@
+name: iPad
+on:
+  push:
+    branches: [main]
+    paths: ["ipad/**", "pc/segundo_monitor/**", ".github/workflows/ipad.yml"]
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  probar:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen ffmpeg
+      - run: cd ipad && xcodegen generate
+      - name: Compilar y probar en un iPad simulado con video real
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=[x for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for x in l if 'iPad' in x['name']]
+          print(next((x for x in d if '(A16)' in x['name']), d[0])['udid'])")
+          xcrun simctl boot $ID && xcrun simctl bootstatus $ID
+          cd ipad
+          xcodebuild build-for-testing -project SegundoMonitor.xcodeproj -scheme SegundoMonitor \
+            -destination id=$ID -derivedDataPath dd CODE_SIGNING_ALLOWED=NO | grep -E "error|warning: |BUILD|SUCCEEDED|FAILED"
+          (cd ../pc && python3 main.py --tcp 127.0.0.1:24680 --prueba --segundos 600 > ../pc.log 2>&1) &
+          PC=$!
+          xcodebuild test-without-building -project SegundoMonitor.xcodeproj -scheme SegundoMonitor \
+            -destination id=$ID -derivedDataPath dd -resultBundlePath ../prueba.xcresult | tail -40
+      - name: Registro del PC
+        if: always()
+        run: |
+          grep -v DEBUG pc.log | tail -30 || true
+          pkill -INT -f "main.py --tcp" || true
+          sleep 4; tail -2 pc.log || true
+          xcrun xcresulttool export attachments --path prueba.xcresult --output-path fotos || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: fotos-de-la-prueba, path: fotos, if-no-files-found: ignore}
+
+  compilar:
+    needs: probar
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      LLAVE: ${{ secrets.APPLE_API_KEY }}
+      LLAVE_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      EMISOR: ${{ secrets.APPLE_API_ISSUER_ID }}
+      EQUIPO: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Compilar para el iPad
+        run: |
+          set -o pipefail
+          cd ipad && xcodegen generate
+          xcodebuild archive -project SegundoMonitor.xcodeproj -scheme SegundoMonitor \
+            -destination generic/platform=iOS -archivePath app.xcarchive \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} DEVELOPMENT_TEAM="$EQUIPO" \
+            CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES | grep -E "error|warning: |ARCHIVE"
+      - name: Firmar y subir a TestFlight
+        if: env.LLAVE != ''
+        run: |
+          printf '%s' "$LLAVE" > "$RUNNER_TEMP/llave.p8"
+          cat > opciones.plist <<P
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>method</key><string>app-store-connect</string>
+          <key>destination</key><string>upload</string>
+          <key>signingStyle</key><string>automatic</string>
+          <key>teamID</key><string>$EQUIPO</string>
+          <key>testFlightInternalTestingOnly</key><true/>
+          </dict></plist>
+          P
+          xcodebuild -exportArchive -archivePath ipad/app.xcarchive -exportPath salida \
+            -exportOptionsPlist opciones.plist -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/llave.p8" \
+            -authenticationKeyID "$LLAVE_ID" -authenticationKeyIssuerID "$EMISOR"
+      - name: Aviso
+        if: env.LLAVE == ''
+        run: echo "Compila bien. Faltan los secretos de Apple para subirla a TestFlight (ver README)." >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/llave.p8"
