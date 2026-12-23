@@ -12,8 +12,8 @@ jobs:
     defaults: {run: {working-directory: pc}}
     env: {PYTHONUTF8: "1"}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
       - name: Descargar ffmpeg
         shell: bash
@@ -36,6 +36,8 @@ jobs:
           $p = Start-Process dist/SegundoMonitor/SegundoMonitor.exe -PassThru
           Start-Sleep 12
           python tests/foto.py ventana.png
+          ffmpeg -y -loglevel error -i ventana.png -q:v 6 ventana.jpg
+          "FOTO ventana " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/ventana.jpg"))
           if ($p.HasExited) { throw "se cerro solo" }
           Get-Content "$env:LOCALAPPDATA/SegundoMonitor/registro.txt" -Tail 15
           $p.CloseMainWindow() | Out-Null
