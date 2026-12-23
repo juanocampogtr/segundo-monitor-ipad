@@ -55,14 +55,9 @@ jobs:
         with: {name: fotos-de-la-prueba, path: fotos, if-no-files-found: ignore}
 
   compilar:
-    needs: probar
     runs-on: macos-26-intel
     timeout-minutes: 30
-    env:
-      LLAVE: ${{ secrets.APPLE_API_KEY }}
-      LLAVE_ID: ${{ secrets.APPLE_API_KEY_ID }}
-      EMISOR: ${{ secrets.APPLE_API_ISSUER_ID }}
-      EQUIPO: ${{ secrets.APPLE_TEAM_ID }}
+    permissions: {contents: write}
     steps:
       - uses: actions/checkout@v5
       - name: Herramientas
@@ -70,34 +65,19 @@ jobs:
           curl -fsSL -o x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
           unzip -q x.zip -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      - name: Compilar para el iPad
+      - name: Compilar para el iPad, sin firmar
         run: |
           set -o pipefail
           cd ipad && xcodegen generate
           xcodebuild archive -project SegundoMonitor.xcodeproj -scheme SegundoMonitor \
             -destination generic/platform=iOS -archivePath app.xcarchive \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} DEVELOPMENT_TEAM="$EQUIPO" \
-            CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES | grep -E "error|warning: |ARCHIVE"
-      - name: Firmar y subir a TestFlight
-        if: env.LLAVE != ''
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO | grep -E "error|warning: |ARCHIVE"
+          mkdir Payload && cp -R app.xcarchive/Products/Applications/SegundoMonitor.app Payload/
+          plutil -p Payload/SegundoMonitor.app/Info.plist
+          lipo -info Payload/SegundoMonitor.app/SegundoMonitor
+          zip -qry ../SegundoMonitor-sin-firmar.ipa Payload
+      - name: Publicar
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: |
-          printf '%s' "$LLAVE" > "$RUNNER_TEMP/llave.p8"
-          cat > opciones.plist <<P
-          <?xml version="1.0" encoding="UTF-8"?>
-          <plist version="1.0"><dict>
-          <key>method</key><string>app-store-connect</string>
-          <key>destination</key><string>upload</string>
-          <key>signingStyle</key><string>automatic</string>
-          <key>teamID</key><string>$EQUIPO</string>
-          <key>testFlightInternalTestingOnly</key><true/>
-          </dict></plist>
-          P
-          xcodebuild -exportArchive -archivePath ipad/app.xcarchive -exportPath salida \
-            -exportOptionsPlist opciones.plist -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/llave.p8" \
-            -authenticationKeyID "$LLAVE_ID" -authenticationKeyIssuerID "$EMISOR"
-      - name: Aviso
-        if: env.LLAVE == ''
-        run: echo "Compila bien. Faltan los secretos de Apple para subirla a TestFlight (ver README)." >> "$GITHUB_STEP_SUMMARY"
-      - if: always()
-        run: rm -f "$RUNNER_TEMP/llave.p8"
+          gh release view ipad >/dev/null 2>&1 || gh release create ipad --title "App del iPad (sin firmar)" --notes "Se firma e instala desde el PC con instalar_en_ipad.ps1."
+          gh release upload ipad SegundoMonitor-sin-firmar.ipa --clobber
