@@ -1,0 +1,27 @@
+# Publica la app que compilo Codemagic. Se corre a mano con el enlace temporal y la huella que salen en su registro.
+name: Recoger
+on:
+  workflow_dispatch:
+    inputs:
+      enlace: {description: Enlace temporal de Codemagic, required: true}
+      huella: {description: SHA-256 del archivo, required: true}
+permissions: {contents: write}
+jobs:
+  recoger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: {ENLACE: "${{ inputs.enlace }}", HUELLA: "${{ inputs.huella }}", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    steps:
+      - name: Descargar y comprobar
+        run: |
+          set -euo pipefail
+          [[ "$ENLACE" == https://api.codemagic.io/* ]] || { echo "El enlace no es de Codemagic"; exit 1; }
+          curl -fsSL --proto '=https' -o SegundoMonitor-sin-firmar.ipa "$ENLACE"
+          echo "$HUELLA  SegundoMonitor-sin-firmar.ipa" | sha256sum -c -
+          python3 -I -c "
+          import plistlib, zipfile
+          p = plistlib.loads(zipfile.ZipFile('SegundoMonitor-sin-firmar.ipa').read('Payload/SegundoMonitor.app/Info.plist'))
+          print(p['CFBundleIdentifier'], p['CFBundleShortVersionString'], p['CFBundleVersion'])
+          assert p['CFBundleIdentifier'] == 'com.juanocampo.segundomonitor'"
+      - name: Publicar
+        run: gh release upload ipad SegundoMonitor-sin-firmar.ipa --clobber

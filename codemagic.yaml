@@ -21,3 +21,30 @@ workflows:
           zip -qry ../SegundoMonitor-sin-firmar.ipa Payload
     artifacts:
       - SegundoMonitor-sin-firmar.ipa
+    publishing:
+      scripts:
+        # Enlace temporal y huella del archivo: son los datos que pide el flujo «Recoger» de GitHub.
+        - name: Enlace para GitHub
+          script: |
+            echo "HUELLA $(shasum -a 256 SegundoMonitor-sin-firmar.ipa | cut -d' ' -f1)"
+            echo "$CM_ARTIFACT_LINKS" | jq .
+
+  probar:
+    name: Prueba en un iPad simulado
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+    scripts:
+      - name: Herramientas
+        script: |
+          which xcodegen || brew install xcodegen
+          python3 -m venv "$HOME/v" && "$HOME/v/bin/pip" install -q imageio-ffmpeg
+          mkdir -p "$HOME/bin"
+          ln -sf "$("$HOME/v/bin/python" -c 'import imageio_ffmpeg as i; print(i.get_ffmpeg_exe())')" "$HOME/bin/ffmpeg"
+      - name: Prueba
+        script: |
+          PATH="$HOME/bin:$PATH" bash ipad/probar.sh || R=$?
+          pkill -INT -f "main.py --tcp" || true
+          sleep 4; grep -v DEBUG pc.log | tail -30
+          exit ${R:-0}
