@@ -315,11 +315,24 @@ int wmain(int argc, wchar_t** argv) {
     fflush(stderr);
     if (mbps) cod.abrir(cap.disp, cap.ancho, cap.alto, mbps, cq);
 
+    // Mas de ~120 cuadros por segundo solo le daria trabajo al iPad, que muestra 60.
+    LARGE_INTEGER frec, t;
+    QueryPerformanceFrequency(&frec);
+    int64_t ultimo = 0;
+    const int64_t minimo = frec.QuadPart * 78 / 10000;
+    HANDLE pausa = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+
     bool primero = true, hayImagen = false;
     int repasos = 0;
     int64_t hora = 0;
     for (;;) {
         WaitForSingleObject(cupos, INFINITE);  // hay lugar para un cuadro mas
+        QueryPerformanceCounter(&t);
+        if (int64_t falta = ultimo + minimo - t.QuadPart; falta > 0 && pausa) {
+            LARGE_INTEGER en;
+            en.QuadPart = -(falta * 10000000 / frec.QuadPart);
+            if (SetWaitableTimer(pausa, &en, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(pausa, 20);
+        }
         for (bool listo = false; !listo;) {
             DXGI_OUTDUPL_FRAME_INFO info = {};
             Com<IDXGIResource> rec;
@@ -351,6 +364,8 @@ int wmain(int argc, wchar_t** argv) {
             }
             cap.dup->ReleaseFrame();
         }
+        QueryPerformanceCounter(&t);
+        ultimo = t.QuadPart;
         if (cod.enc) {
             cod.comprimir(hora, pedirClave.exchange(false) || primero);
         } else {

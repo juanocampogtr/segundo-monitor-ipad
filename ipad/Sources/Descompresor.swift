@@ -34,11 +34,13 @@ final class Descompresor {
         formato = nil
     }
 
-    func descomprimir(_ datos: Data, clave: Bool, numero: UInt32, recibido: Double) {
-        guard let sesion, let formato, let m = H264.muestra(datos, formato: formato, clave: clave) else { return }
+    /// `alSoltar` se llama siempre una vez, haya imagen o no: con eso el PC sabe que cabe otro cuadro.
+    func descomprimir(_ datos: Data, clave: Bool, numero: UInt32, recibido: Double, alSoltar: @escaping () -> Void) {
+        guard let sesion, let formato, let m = H264.muestra(datos, formato: formato, clave: clave) else { return alSoltar() }
         let r = VTDecompressionSessionDecodeFrame(
             sesion, sampleBuffer: m, flags: [._EnableAsynchronousDecompression, ._1xRealTimePlayback], infoFlagsOut: nil
         ) { [weak self] estado, _, imagen, _, _ in
+            alSoltar()
             guard let self else { return }
             if estado == noErr, let imagen {
                 self.alTerminar?(Cuadro(imagen: imagen, numero: numero, recibido: recibido, descomprimido: CACurrentMediaTime()))
@@ -46,6 +48,9 @@ final class Descompresor {
                 self.alFallar?()
             }
         }
-        if r != noErr { alFallar?() }
+        if r != noErr {  // no se acepto el cuadro: el bloque de arriba no se llama
+            alSoltar()
+            alFallar?()
+        }
     }
 }

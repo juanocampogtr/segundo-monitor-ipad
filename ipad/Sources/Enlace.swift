@@ -186,10 +186,18 @@ final class Enlace {
             let numero = datos.enteroBE(en: 0)
             var recibo = Data()
             recibo.agregar(numero)
-            mandar(Protocolo.empacar(.recibido, recibo))
+            let confirmar = Protocolo.empacar(.recibido, recibo)
             let clave = datos[datos.startIndex + 4] != 0
             if clave { esperaClave = false }
-            if !esperaClave { descompresor.descomprimir(datos.dropFirst(5), clave: clave, numero: numero, recibido: ahora) }
+            guard !esperaClave else { return mandar(confirmar) }
+            // Se confirma al terminar de descomprimir: así el PC manda al ritmo que este iPad puede.
+            let de = conexion
+            descompresor.descomprimir(datos.dropFirst(5), clave: clave, numero: numero, recibido: ahora) { [weak self] in
+                self?.cola.async {
+                    guard let self, self.conexion === de else { return }
+                    self.mandar(confirmar)
+                }
+            }
         case .cursor:
             guard datos.count == 9 else { return }
             let visible = datos[datos.startIndex] != 0
