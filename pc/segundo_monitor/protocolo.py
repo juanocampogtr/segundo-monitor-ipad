@@ -19,6 +19,7 @@ CURSOR = 0x05  # visible u8, x f32, y f32 (0..1)
 FORMA = 0x06  # ancho, alto, centro_x, centro_y u16, escala f32, BGRA premultiplicado
 RELOJ = 0x07  # hora del PC f64
 MEDIR = 0x08  # activo u8, x f32, y f32
+MODO = 0x09  # como lleva el iPad la imagen a la pantalla: tipo u8, margen f32 (ms), lienzos u8, banderas u8
 
 # iPad -> PC
 HOLA_IPAD = 0x10  # json
@@ -28,6 +29,9 @@ PEDIR_CLAVE = 0x13  # vacio
 TIEMPOS = 0x14  # numero u32; recibido, descomprimido, en pantalla f64 (reloj del iPad)
 ECO_RELOJ = 0x15  # hora del PC f64, hora del iPad f64
 LUZ = 0x16  # claro u8, en pantalla f64
+DETALLE = 0x17  # numero u32; dibujado, listo en la grafica, limite, previsto, en pantalla f64
+
+GIRADA, DETALLAR, AZAR, FIJO = 1, 2, 4, 8  # banderas de MODO
 
 _CAB = struct.Struct(">BI")
 _TOQUE = struct.Struct(">BBBHHHbb")
@@ -42,6 +46,10 @@ class Cerrado(ConnectionError):
 
 def empacar(tipo, datos=b""):
     return _CAB.pack(tipo, len(datos)) + datos
+
+
+def empacar_modo(tipo=0, margen=8, lienzos=3, banderas=0):
+    return empacar(MODO, struct.pack(">BfBB", tipo, margen, lienzos, banderas))
 
 
 def empacar_json(tipo, objeto):

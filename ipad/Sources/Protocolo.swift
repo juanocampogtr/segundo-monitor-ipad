@@ -7,8 +7,8 @@ enum Protocolo {
     static let version = 1
     static let maximo = 32 * 1024 * 1024
 
-    enum DelPC: UInt8 { case hola = 0x01, config = 0x02, cuadro = 0x03, aviso = 0x04, cursor = 0x05, forma = 0x06, reloj = 0x07, medir = 0x08 }
-    enum DelIPad: UInt8 { case hola = 0x10, toques = 0x11, recibido = 0x12, pedirClave = 0x13, tiempos = 0x14, reloj = 0x15, luz = 0x16 }
+    enum DelPC: UInt8 { case hola = 0x01, config = 0x02, cuadro = 0x03, aviso = 0x04, cursor = 0x05, forma = 0x06, reloj = 0x07, medir = 0x08, modo = 0x09 }
+    enum DelIPad: UInt8 { case hola = 0x10, toques = 0x11, recibido = 0x12, pedirClave = 0x13, tiempos = 0x14, reloj = 0x15, luz = 0x16, detalle = 0x17 }
 
     static func empacar(_ tipo: DelIPad, _ datos: Data = Data()) -> Data {
         var salida = Data([tipo.rawValue])

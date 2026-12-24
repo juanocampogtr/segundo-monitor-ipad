@@ -5,8 +5,8 @@ import UIKit
 final class VideoView: UIView {
     var alTocar: (([Toque]) -> Void)?
 
-    override class var layerClass: AnyClass { CAMetalLayer.self }
-    private(set) lazy var pintor: Pintor? = Pintor(capa: layer as! CAMetalLayer)
+    private let capa = CAMetalLayer()
+    private(set) lazy var pintor: Pintor? = Pintor(capa: capa, vista: self)
 
     private let candado = NSLock()
     private var medida = CGSize.zero
@@ -21,16 +21,36 @@ final class VideoView: UIView {
         isAccessibilityElement = true
         accessibilityIdentifier = "video"
         accessibilityLabel = "Pantalla del PC"
-        _ = pintor
+        layer.addSublayer(capa)
+        pintor?.alAcomodar = { [weak self] in self?.acomodar() }
+        NotificationCenter.default.addObserver(self, selector: #selector(giro), name: UIDevice.orientationDidChangeNotification, object: nil)
+    }
+
+    @objc private func giro() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.acomodar() }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        acomodar()
+    }
+
+    /// Con `girada`, la capa queda vertical como el panel del iPad y la imagen se dibuja girada para compensar.
+    private func acomodar() {
+        guard let pintor else { return }
         let e = window?.screen.nativeScale ?? UIScreen.main.nativeScale
-        layer.contentsScale = e
-        pintor?.cambiarTamano(CGSize(width: (bounds.width * e).rounded(), height: (bounds.height * e).rounded()))
+        let lado: CGFloat = !pintor.girada ? 0 : window?.windowScene?.interfaceOrientation == .landscapeLeft ? -1 : 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        capa.contentsScale = e
+        capa.transform = CATransform3DIdentity
+        capa.bounds = lado == 0 ? bounds : CGRect(x: 0, y: 0, width: bounds.height, height: bounds.width)
+        capa.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        capa.transform = CATransform3DMakeRotation(-lado * .pi / 2, 0, 0, 1)
+        pintor.cambiarTamano(CGSize(width: (bounds.width * e).rounded(), height: (bounds.height * e).rounded()), giro: Float(lado))
+        CATransaction.commit()
     }
 
     /// Medidas del video, para ubicar los toques. Se llama desde el hilo de la conexión.

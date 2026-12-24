@@ -35,6 +35,12 @@ final class Enlace {
             d.agregar(visto)
             self?.cola.async { self?.mandar(Protocolo.empacar(.tiempos, d)) }
         }
+        video.pintor?.alDetallar = { [weak self] x in
+            var d = Data()
+            d.agregar(x.numero)
+            for hora in [x.dibujado, x.gpu, x.limite, x.meta, x.visto] { d.agregar(hora) }
+            self?.cola.async { self?.mandar(Protocolo.empacar(.detalle, d)) }
+        }
         video.pintor?.alCambiarLuz = { [weak self] claro, visto in
             var d = Data([claro ? 1 : 0])
             d.agregar(visto)
@@ -169,7 +175,7 @@ final class Enlace {
         switch Protocolo.DelPC(rawValue: tipo) {
         case .hola:
             let saludo: [String: Any] = ["version": Protocolo.version, "ancho": tamano.ancho, "alto": tamano.alto,
-                                         "capacidades": ["cursor", "tiempos"]]
+                                         "capacidades": ["cursor", "tiempos", "modos"]]
             if let json = try? JSONSerialization.data(withJSONObject: saludo) {
                 mandar(Protocolo.empacar(.hola, json))
             }
@@ -215,6 +221,13 @@ final class Enlace {
         case .medir:
             guard datos.count == 9 else { return }
             video.pintor?.medirEn(datos[datos.startIndex] != 0 ? SIMD2(datos.realBE(en: 1), datos.realBE(en: 5)) : nil)
+        case .modo:
+            guard datos.count == 7, let tipo = ModoPantalla.Tipo(rawValue: datos[datos.startIndex]) else { return }
+            let b = datos[datos.startIndex + 6]
+            video.pintor?.cambiarModo(ModoPantalla(
+                tipo: tipo, margen: Double(min(15, max(0.5, datos.realBE(en: 1)))) / 1000,
+                lienzos: datos[datos.startIndex + 5] == 2 ? 2 : 3,
+                girada: b & 1 != 0, detalle: b & 2 != 0, azar: b & 4 != 0, fijo: b & 8 != 0))
         case .aviso:
             huboVideo = false
             avisar(.aviso(String(decoding: datos, as: UTF8.self)))

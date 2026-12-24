@@ -1,11 +1,13 @@
 // Captura un monitor y lo comprime en la tarjeta NVIDIA con el menor retraso posible.
 //
-//   captura.exe \\.\DISPLAY5 <mbps> <cq>        comprime y escribe por la salida estandar
+//   captura.exe \\.\DISPLAY5 <mbps> <cq> [vivo paso]     comprime y escribe por la salida estandar
+//       vivo, paso (ms): tras cada cambio sigue mandando la misma imagen cada `paso` durante `vivo`, para que
+//       la tarjeta y el iPad no bajen de velocidad entre un cambio y el siguiente
 //   captura.exe \\.\DISPLAY5 0 0                solo captura (para probar sin tarjeta NVIDIA)
 //
 // Salida: tipo u8, largo u32 (big endian), contenido.
-//   1 = avcC      2 = cuadro: clave u8, hora en que Windows lo presento i64 (QPC, big endian), H.264 con largos
-// Entrada, un byte por orden:  '+' = cabe un cuadro mas    'K' = el siguiente debe ser completo    'Q' = salir
+//   1 = avcC      2 = cuadro: clave u8, horas i64 en que Windows lo presento y en que se tomo (QPC, big endian), H.264
+// Entrada, un byte por orden:  '+' = cabe un cuadro mas    'K' = el siguiente debe ser completo    'A' = hay actividad    'Q' = salir
 //
 // Se despierta cuando Windows presenta una imagen, no a intervalos. Si el iPad va atrasado no comprime nada:
 // espera y toma lo mas nuevo, asi que nunca se forma una cola de cuadros viejos.
@@ -42,7 +44,14 @@ template <class T> struct Com {
 }
 
 static std::atomic<bool> pedirClave{false};
+static std::atomic<int64_t> actividad{0};
 static HANDLE cupos;
+
+static int64_t reloj() {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
 
 static DWORD WINAPI leerOrdenes(void*) {
     HANDLE e = GetStdHandle(STD_INPUT_HANDLE);
@@ -52,6 +61,7 @@ static DWORD WINAPI leerOrdenes(void*) {
         for (DWORD i = 0; i < n; i++) {
             if (b[i] == '+') ReleaseSemaphore(cupos, 1, nullptr);
             else if (b[i] == 'K') pedirClave = true;
+            else if (b[i] == 'A') actividad = reloj();
             else if (b[i] == 'Q') ExitProcess(0);
         }
     }
@@ -75,6 +85,10 @@ static void mandar(uint8_t tipo, const std::vector<uint8_t>& a) {
     todo.assign({tipo, uint8_t(n >> 24), uint8_t(n >> 16), uint8_t(n >> 8), uint8_t(n)});
     todo.insert(todo.end(), a.begin(), a.end());
     escribir(todo.data(), todo.size());
+}
+
+static void agregar(std::vector<uint8_t>& a, int64_t v) {
+    for (int i = 7; i >= 0; i--) a.push_back(uint8_t(v >> (8 * i)));
 }
 
 // Recorre las unidades NAL de un flujo con marcas 00 00 01.
@@ -267,7 +281,7 @@ struct Codificador {
         mandar(1, a);
     }
 
-    void comprimir(int64_t hora, bool clave) {
+    void comprimir(int64_t hora, int64_t tomado, bool clave) {
         NV_ENC_MAP_INPUT_RESOURCE m = {NV_ENC_MAP_INPUT_RESOURCE_VER};
         m.registeredResource = registrada;
         ok(f.nvEncMapInputResource(enc, &m), "nvEncMapInputResource");
@@ -286,7 +300,8 @@ struct Codificador {
         ok(f.nvEncLockBitstream(enc, &l), "nvEncLockBitstream");
         static std::vector<uint8_t> a;
         a.assign(1, l.pictureType == NV_ENC_PIC_TYPE_IDR);
-        for (int i = 7; i >= 0; i--) a.push_back(uint8_t(hora >> (8 * i)));
+        agregar(a, hora);
+        agregar(a, tomado);
         porNal((const uint8_t*)l.bitstreamBufferPtr, l.bitstreamSizeInBytes, [&](const uint8_t* d, size_t n) {
             uint8_t t = d[0] & 31;
             if (t == 7 || t == 8 || t == 9) return;  // la cabecera ya se mando
@@ -303,6 +318,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 4) morir("faltan argumentos");
     _setmode(_fileno(stdout), _O_BINARY);
     unsigned mbps = _wtoi(argv[2]), cq = _wtoi(argv[3]);
+    const int vivo = argc > 5 ? _wtoi(argv[4]) : 0, paso = argc > 5 ? _wtoi(argv[5]) : 0;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     cupos = CreateSemaphoreW(nullptr, 0, 1000, nullptr);
@@ -325,7 +341,7 @@ int wmain(int argc, wchar_t** argv) {
 
     bool primero = true, hayImagen = false;
     int repasos = 0;
-    int64_t hora = 0;
+    int64_t hora = 0, tomado = 0;
     for (;;) {
         WaitForSingleObject(cupos, INFINITE);  // hay lugar para un cuadro mas
         QueryPerformanceCounter(&t);
@@ -338,11 +354,12 @@ int wmain(int argc, wchar_t** argv) {
             DXGI_OUTDUPL_FRAME_INFO info = {};
             Com<IDXGIResource> rec;
             // Con la imagen quieta se repasa dos veces, para afinar lo que quedo muy comprimido al moverse.
-            HRESULT r = cap.dup->AcquireNextFrame(hayImagen && repasos < 2 ? 60 : 250, &info, &rec);
+            const bool despierto = vivo && hayImagen && reloj() - actividad < frec.QuadPart * vivo / 1000;
+            HRESULT r = cap.dup->AcquireNextFrame(despierto ? paso : hayImagen && repasos < 2 ? 60 : vivo ? 30 : 250, &info, &rec);
             if (r == DXGI_ERROR_WAIT_TIMEOUT) {
-                if (hayImagen && (pedirClave || repasos < 2)) {
+                if (hayImagen && (pedirClave || despierto || repasos < 2)) {
                     repasos++;
-                    hora = 0;  // no es una imagen nueva: no cuenta para medir
+                    hora = tomado = 0;  // no es una imagen nueva: no cuenta para medir
                     listo = true;
                 }
                 continue;
@@ -353,7 +370,8 @@ int wmain(int argc, wchar_t** argv) {
                 continue;
             }
             if (FAILED(r)) morir("AcquireNextFrame", r);
-            if (info.LastPresentTime.QuadPart || !hayImagen) {  // si es 0, solo se movio el cursor
+            if (info.LastPresentTime.QuadPart || !hayImagen) {
+                tomado = actividad = reloj();  // si es 0, solo se movio el cursor
                 if (cod.enc) {
                     Com<ID3D11Texture2D> t;
                     rec->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t);
@@ -368,10 +386,11 @@ int wmain(int argc, wchar_t** argv) {
         QueryPerformanceCounter(&t);
         ultimo = t.QuadPart;
         if (cod.enc) {
-            cod.comprimir(hora, pedirClave.exchange(false) || primero);
+            cod.comprimir(hora, tomado, pedirClave.exchange(false) || primero);
         } else {
             std::vector<uint8_t> a(1, primero);
-            for (int i = 7; i >= 0; i--) a.push_back(uint8_t(hora >> (8 * i)));
+            agregar(a, hora);
+            agregar(a, tomado);
             mandar(2, a);
         }
         primero = false;

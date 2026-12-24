@@ -49,13 +49,42 @@ def guardar(aj):
     AJUSTES.write_text(json.dumps(aj, ensure_ascii=False, indent=2), "utf-8")
 
 
+def experimentos(motor, sesion):
+    """Si hay un experimentos.json junto al programa, lo corre una vez y deja lo medido en el registro."""
+    import threading
+    ruta = pathlib.Path(sys.executable).parent / "experimentos.json"
+    if not getattr(sys, "frozen", False) or not ruta.exists() or "modos" not in sesion.capacidades:
+        return
+    try:
+        lista = json.loads(ruta.read_text("utf-8"))
+        ruta.replace(ruta.with_name("experimentos-hecho.json"))
+    except (OSError, ValueError) as e:
+        logging.info("experimentos: %r", e)
+        return
+
+    def correr():
+        sesion.fin.wait(4)
+        try:
+            retraso.experimentar(motor, diagnostico.comando(), diagnostico._lanzar_animacion, lista, logging.getLogger("segundo_monitor"))
+        except Exception:
+            logging.exception("experimentos")
+
+    threading.Thread(target=correr, daemon=True).start()
+
+
 def ventana(aj):
     import queue
     import tkinter as tk
     from tkinter import ttk
 
     cola = queue.SimpleQueue()
-    motor = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
+
+    def nuevo_motor():
+        m = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
+        m.al_conectar = lambda s: experimentos(m, s)
+        return m
+
+    motor = nuevo_motor()
 
     raiz = tk.Tk()
     raiz.title(f"Segundo Monitor {__version__}")
@@ -168,7 +197,7 @@ def ventana(aj):
                 t = lineas.get()
                 if t is None:
                     if not conectado:
-                        motor = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
+                        motor = nuevo_motor()
                         motor.iniciar()
                     bdiag["state"] = bmed["state"] = "normal"
                     if v.winfo_exists():
@@ -189,6 +218,8 @@ def ventana(aj):
     estado = ["", ""]
 
     def tic():
+        if raiz.state() == "normal" and raiz.winfo_width() < marco.winfo_reqwidth() * 0.9:
+            raiz.geometry("")  # Windows a veces la deja reducida a la barra de titulo al cambiar los monitores
         while not cola.empty():
             estado[:] = cola.get()
             t, d = TEXTOS.get(estado[0], (estado[0], ""))
@@ -233,6 +264,7 @@ def main():
     p.add_argument("--animar", help=argparse.SUPPRESS)
     p.add_argument("--parpadear", help=argparse.SUPPRESS)
     p.add_argument("--luz", help=argparse.SUPPRESS)
+    p.add_argument("--modos", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--diagnostico", action="store_true", help="prueba cable, monitor y captura")
     p.add_argument("--tcp", help="equipo:puerto en vez del cable (desarrollo)")
     p.add_argument("--prueba", nargs="?", const=True, default=False, help="envia una imagen de prueba o un archivo de video")
@@ -269,10 +301,18 @@ def main():
     motor = Motor(aj, ruta_ffmpeg(), tcp=tcp, prueba=a.prueba)
     motor.iniciar()
     fin = time.monotonic() + a.segundos if a.segundos else float("inf")
-    maximo = 0
+    maximo, vueltas = 0, 0
     try:
         while time.monotonic() < fin:
             time.sleep(1)
+            if a.modos and motor.sesion and "modos" in motor.sesion.capacidades:  # recorre todas las formas de mostrar
+                tipo, girada = vueltas // 4 % 5, vueltas // 20 % 2
+                if vueltas % 4 == 0:
+                    motor.sesion.detalles.clear()
+                    motor.sesion.enviar(P.empacar_modo(tipo, 8, 3, P.DETALLAR | girada))
+                elif vueltas % 4 == 3:
+                    logging.info("modo %s girada %s: %s cuadros", tipo, girada, len(motor.sesion.detalles))
+                vueltas += 1
             maximo = max(maximo, motor.stats["fps"])
             if a.luz and motor.sesion:
                 motor.sesion.enviar(P.empacar(P.MEDIR, struct.pack(">Bff", 1, *map(float, a.luz.split(",")))))

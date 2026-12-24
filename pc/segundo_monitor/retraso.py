@@ -74,8 +74,8 @@ def emparejar(cambios, llegadas):
     return salida
 
 
-def medir(sesion, monitor, comando, veces=60):
-    """Texto con el resultado, o lanza ValueError."""
+def medir_ms(sesion, monitor, comando, veces=60):
+    """Retraso total de cada cambio, en ms, o lanza ValueError."""
     if not sesion.reloj.listo:
         raise ValueError("Aún se están sincronizando los relojes; intenta en unos segundos.")
     x, y = monitor["x"] + 80, monitor["y"] + 80
@@ -101,16 +101,81 @@ def medir(sesion, monitor, comando, veces=60):
     d = emparejar(cambios, llegadas)
     if len(d) < veces // 3:
         raise ValueError(f"Solo llegaron {len(d)} de {len(cambios)} cambios. Deja libre la esquina superior izquierda del iPad.")
+    return d
+
+
+def medir(sesion, monitor, comando, veces=60):
+    """Texto con el resultado, o lanza ValueError."""
+    d = medir_ms(sesion, monitor, comando, veces)
     r = (f"Retraso total: {statistics.median(d):.0f} ms (el 95 % por debajo de {percentil(d, .95):.0f}; "
          f"mínimo {min(d):.0f}), con {len(d)} mediciones")
     return r + "\n" + resumen_pasos(list(sesion.pasos))
 
 
+PASOS = ("Windows la entrega", "comprimir", "cable", "descomprimir", "esperar la pantalla del iPad")
+
+
+def medianas(pasos):
+    """Mediana de cada paso en ms; None si no se pudo medir."""
+    return [statistics.median(v) if (v := [x for x in col if x is not None]) else None for col in zip(*pasos)]
+
+
 def resumen_pasos(pasos):
     if not pasos:
         return ""
-    q, c, k, v = ([x for x in col if x is not None] for col in zip(*pasos))
-    m = statistics.median
-    antes = f"captura y compresión {m(q):.1f} ms, " if q else ""
-    return (f"  De eso: {antes}cable {m(c):.1f} ms, descomprimir {m(k):.1f} ms, esperar la pantalla del iPad {m(v):.1f} ms. "
-            f"El resto es Windows{'' if q else ', captura y compresión'}.")
+    partes = [f"{n} {m:.1f} ms" for n, m in zip(PASOS, medianas(pasos)) if m is not None]
+    return "  De eso: " + ", ".join(partes) + ". El resto es Windows dibujando."
+
+
+def experimentar(motor, comando, lanzar_animacion, lista, registro):
+    """Prueba en el iPad real varias formas de mostrar la imagen y anota lo medido en el registro."""
+    animacion = None
+    try:
+        for n, e in enumerate(lista):
+            s = motor.sesion
+            if not s or s.fin.is_set():
+                return registro.info("experimento: se corto la conexion")
+            antes = (motor.aj.get("vivo"), motor.aj.get("hz"))
+            motor.aj["vivo"], motor.aj["hz"] = e.get("vivo"), e.get("hz")
+            if antes != (motor.aj["vivo"], motor.aj["hz"]):
+                motor.aplicar_ajustes()
+                s.fin.wait(4)
+            banderas = P.DETALLAR * bool(e.get("detalle", 1)) | P.GIRADA * bool(e.get("girada")) | P.AZAR * bool(e.get("azar")) | P.FIJO * bool(e.get("fijo"))
+            s.enviar(P.empacar_modo(e.get("tipo", 0), e.get("margen", 8), e.get("lienzos", 3), banderas))
+            r = dict(n=n, **e)
+            if e.get("segundos"):
+                if not animacion or animacion.poll() is not None:
+                    animacion = lanzar_animacion(motor.monitor)
+                    s.fin.wait(2.5)
+                s.fin.wait(1)
+                s.pasos.clear()
+                s.detalles.clear()
+                s.fin.wait(e["segundos"])
+            else:
+                if animacion:
+                    animacion.kill()
+                    animacion = None
+                s.fin.wait(1.5)
+                s.detalles.clear()
+                try:
+                    d = medir_ms(s, motor.monitor, comando, e.get("veces", 24))
+                    r["total"] = [round(statistics.median(d), 1), round(min(d), 1), round(percentil(d, .95), 1), len(d)]
+                except ValueError as x:
+                    r["total"] = str(x)
+            pasos, detalles = list(s.pasos), list(s.detalles)
+            r["hz_real"] = (motor.monitor or {}).get("hz")
+            r["pasos"] = [m if m is None else round(m, 1) for m in medianas(pasos)] if pasos else []
+            r["cuadros"] = len(pasos)
+            # margen, grafica, visto y previsto respecto al limite, en decimas de ms
+            r["detalle"] = [[round((x - y) * 1e4) for x, y in ((li, di), (gp, di), (vi, li), (me, li))]
+                            for _, di, gp, li, me, vi in detalles[-e.get("muestras", 150):]]
+            registro.info("experimento %s", json.dumps(r, ensure_ascii=False, separators=(",", ":")))
+    finally:
+        if animacion:
+            animacion.kill()
+        motor.aj.pop("vivo", None)
+        motor.aj.pop("hz", None)
+        motor.aplicar_ajustes()
+        if motor.sesion:
+            motor.sesion.enviar(P.empacar_modo(**motor.modo))
+        registro.info("experimentos terminados")

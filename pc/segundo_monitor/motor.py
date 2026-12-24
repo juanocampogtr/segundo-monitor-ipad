@@ -14,6 +14,7 @@ log = logging.getLogger("segundo_monitor")
 CALIDADES = {"Fluida": 20, "Equilibrada": 40, "Máxima": 80}
 PANTALLA_CAMBIO = "887a0026"  # DXGI_ERROR_ACCESS_LOST
 EN_VUELO = 3  # cuadros enviados sin confirmar; limita el retraso acumulado
+MODO = dict(tipo=0, margen=8, lienzos=3, banderas=0)  # como muestra el iPad la imagen
 
 
 class SinMonitor(Exception):
@@ -34,6 +35,8 @@ class Motor:
         self.monitor = None
         self.toques_recibidos = 0
         self.estado = None
+        self.modo = dict(MODO)
+        self.al_conectar = None  # se llama una vez por sesion, cuando ya hay imagen
 
     def _estado(self, clave, detalle=""):
         if (clave, detalle) != self.estado:
@@ -125,7 +128,7 @@ class Motor:
         if m["virtual"]:
             pos = self.aj.get("posicion")
             m = pantallas.encender(m["nombre"], ancho, alto, tuple(pos) if pos else None,
-                                   120 if self.aj.get("hz120", True) else 60)
+                                   self.aj.get("hz") or (120 if self.aj.get("hz120", True) else 60))
             if m is None:
                 raise SinMonitor("No se pudo encender el monitor virtual")
         return m
@@ -150,6 +153,8 @@ class Motor:
             lector.start()
             if "tiempos" in s.capacidades:
                 threading.Thread(target=s._sincronizar, daemon=True).start()
+            if "modos" in s.capacidades:
+                s.enviar(P.empacar_modo(**self.modo))
             while not s.fin.is_set() and not self.parar_ev.is_set():
                 self.reiniciar_ev.clear()
                 try:
@@ -195,8 +200,8 @@ class Motor:
             ops = captura.opciones_prueba(monitor["ancho"], monitor["alto"], min(mbps, 20), 30,
                                           self.prueba if isinstance(self.prueba, str) else None)
         else:
-            ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte)
-        clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("hz"), monitor.get("adaptador"))
+            ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte, self.aj.get("vivo") or (0, 0))
+        clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("hz"), monitor.get("adaptador"), s.cursor_aparte)
         ops = sorted(ops, key=lambda o: o[0] != self.preferida.get(clave))
         ultimo, reintentos = "", 0
         ops = collections.deque(ops)
@@ -221,8 +226,11 @@ class Motor:
                             self.preferida[clave] = nombre
                             self.stats["metodo"] = nombre
                             self._estado("conectado", f"{monitor['ancho']} × {monitor['alto']}" + (f" a {monitor['hz']} Hz" if monitor.get("hz") else ""))
-                        s.cuadro(es_clave, datos, hora)
+                        s.cuadro(es_clave, datos, hora, cap.tomado)
                         enviados += 1
+                        if self.al_conectar and not s.avisada:
+                            s.avisada = True
+                            self.al_conectar(s)
                 except captura.ErrorCaptura as e:
                     ultimo = str(e)
                     log.info("captura %s: %s %s", nombre, e, list(cap.ultimas)[-3:])
@@ -253,7 +261,9 @@ class _Sesion:
         self.escribir = threading.Lock()
         self.reloj = retraso.Reloj()
         self.luces = collections.deque(maxlen=2000)
-        self.pasos = collections.deque(maxlen=600)  # ms de captura y compresion, cable, descompresion y espera de pantalla
+        self.pasos = collections.deque(maxlen=600)  # ms de cada uno de retraso.PASOS
+        self.detalles = collections.deque(maxlen=2000)  # solo mientras se experimenta
+        self.avisada, self.activo = False, 0
         self.fin = threading.Event()
         self.cupo = threading.Semaphore(EN_VUELO)
         self.salidas = collections.OrderedDict()
@@ -279,8 +289,15 @@ class _Sesion:
             self.seguidor.cerrar()
             self.seguidor = None
         if monitor and self.cursor_aparte:
-            self.seguidor = cursor.Seguidor(monitor, self.enviar)
+            self.seguidor = cursor.Seguidor(monitor, self._cursor)
             self.seguidor.start()
+
+    def _cursor(self, datos):
+        self.enviar(datos)
+        c, ahora = self.m.cap, time.monotonic()
+        if c and c.orden and ahora - self.activo > 0.05:  # si se mueve el cursor, pronto cambiara algo
+            self.activo = ahora
+            c.orden(b"A")
 
     def _sincronizar(self):
         try:
@@ -300,10 +317,11 @@ class _Sesion:
                 del self.enviados[viejo]
         if t is None or not self.reloj.listo:
             return
-        hora, t = t
+        hora, tomado, t = t
         llegada = self.reloj.a_pc(recibido)
-        captura_ms = (t - hora) * 1000 if hora else None  # solo la captura propia sabe cuando dibujo Windows
-        self.pasos.append((captura_ms, (llegada - t) * 1000, (listo - recibido) * 1000, (visto - listo) * 1000))
+        # Solo la captura propia sabe cuando dibujo Windows.
+        entrega, comprimir = ((tomado - hora) * 1000, (t - tomado) * 1000) if hora and tomado else (None, None)
+        self.pasos.append((entrega, comprimir, (llegada - t) * 1000, (listo - recibido) * 1000, (visto - listo) * 1000))
         if len(self.pasos) % 30 == 0:
             self.m.stats["vista"] = round(statistics.median(sum(x or 0 for x in p) for p in list(self.pasos)[-60:]))
 
@@ -315,7 +333,7 @@ class _Sesion:
             self.fin.set()
             raise
 
-    def cuadro(self, clave, datos, hora=0):
+    def cuadro(self, clave, datos, hora=0, tomado=0):
         if not self.cupo.acquire(timeout=5) or self.fin.is_set():
             self.fin.set()
             raise P.Cerrado("el iPad dejo de responder")
@@ -323,7 +341,7 @@ class _Sesion:
         with self.candado:
             self.salidas[self.numero] = time.perf_counter()
             if "tiempos" in self.capacidades:
-                self.enviados[self.numero] = (hora, time.perf_counter())
+                self.enviados[self.numero] = (hora, tomado, time.perf_counter())
         self.enviar(P.empacar(P.CUADRO, self.numero.to_bytes(4, "big") + bytes([clave]) + datos))
         self.b_stats += len(datos)
 
@@ -344,6 +362,8 @@ class _Sesion:
                 elif tipo == P.LUZ:
                     claro, hora = struct.unpack(">Bd", datos)
                     self.luces.append((hora, claro))
+                elif tipo == P.DETALLE:
+                    self.detalles.append(struct.unpack(">Iddddd", datos))
                 elif tipo == P.PEDIR_CLAVE:
                     c = self.m.cap
                     if c and c.orden:
