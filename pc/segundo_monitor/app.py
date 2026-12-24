@@ -244,6 +244,18 @@ def ventana(aj):
     raiz.mainloop()
 
 
+def plena_velocidad():
+    """Windows 11 frena los programas que no estan al frente; este trabaja justo cuando usas otra cosa."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    estado = (ctypes.c_uint32 * 3)(1, 0x1 | 0x4, 0)  # velocidad y precision del reloj
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.SetProcessInformation(ctypes.c_void_p(k.GetCurrentProcess()), 4, ctypes.byref(estado), 12)
+    k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), 0x8000)  # por encima de lo normal
+
+
 def unica():
     """Evita dos copias abiertas a la vez."""
     if sys.platform != "win32":
@@ -278,6 +290,7 @@ def main():
     logging.basicConfig(level=logging.DEBUG, handlers=manejadores, format="%(asctime)s %(levelname)s %(message)s")
     pantallas.activar_dpi()
     aj = cargar()
+    plena_velocidad()
     if a.listar:
         print(json.dumps(pantallas.listar(), indent=2, ensure_ascii=False))
         return 0

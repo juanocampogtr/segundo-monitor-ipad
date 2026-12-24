@@ -1,12 +1,14 @@
 // Captura un monitor y lo comprime en la tarjeta NVIDIA con el menor retraso posible.
 //
-//   captura.exe \\.\DISPLAY5 <mbps> <cq> [vivo paso]     comprime y escribe por la salida estandar
-//       vivo, paso (ms): tras cada cambio sigue mandando la misma imagen cada `paso` durante `vivo`, para que
-//       la tarjeta y el iPad no bajen de velocidad entre un cambio y el siguiente
+//   captura.exe \\.\DISPLAY5 <mbps> <cq> [opciones]     comprime y escribe por la salida estandar
+//       impulso=ms     tras cada cambio o movimiento del cursor pide a la tarjeta su velocidad maxima durante ese
+//                      tiempo; si no, baja de velocidad con la pantalla quieta y el primer cambio tarda el doble
+//       vivo=ms paso=ms   durante `vivo` sigue mandando la misma imagen cada `paso` (solo para experimentar)
+//       preset=1..7    1 = mas rapido, 7 = mejor calidad
 //   captura.exe \\.\DISPLAY5 0 0                solo captura (para probar sin tarjeta NVIDIA)
 //
 // Salida: tipo u8, largo u32 (big endian), contenido.
-//   1 = avcC      2 = cuadro: clave u8, horas i64 en que Windows lo presento y en que se tomo (QPC, big endian), H.264
+//   1 = avcC      2 = cuadro: clave u8; horas i64 (QPC) en que Windows lo presento, se tomo y quedo comprimido; H.264
 // Entrada, un byte por orden:  '+' = cabe un cuadro mas    'K' = el siguiente debe ser completo    'A' = hay actividad    'Q' = salir
 //
 // Se despierta cuando Windows presenta una imagen, no a intervalos. Si el iPad va atrasado no comprime nada:
@@ -20,6 +22,7 @@
 #include <io.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -161,6 +164,42 @@ struct Captura {
     }
 };
 
+// Lo mismo que hacen los juegos con «Reflex + Boost». Es opcional: si falla, no pasa nada.
+struct Impulso {
+    struct Parametros {  // NV_SET_SLEEP_MODE_PARAMS_V1, de nvapi.h
+        uint32_t version = sizeof(Parametros) | 1 << 16;
+        uint8_t bajoRetraso = 0, maximo = 0;
+        uint32_t intervalo = 0;
+        uint8_t marcas = 0, cola = 0, reservado[30] = {};
+    };
+    using Pedir = void*(__cdecl*)(uint32_t);
+    int(__cdecl* fijar)(IUnknown*, Parametros*) = nullptr;
+    IUnknown* disp = nullptr;
+    bool puesto = false;
+
+    void abrir(IUnknown* d) {
+        HMODULE m = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto pedir = m ? (Pedir)(void*)GetProcAddress(m, "nvapi_QueryInterface") : nullptr;
+        auto iniciar = pedir ? (int(__cdecl*)())pedir(0x0150e828) : nullptr;
+        if (!iniciar || iniciar()) return;
+        fijar = (decltype(fijar))pedir(0xac1ca9e0);
+        disp = d;
+    }
+
+    void poner(bool si) {
+        if (!fijar || si == puesto) return;
+        Parametros p;
+        p.bajoRetraso = p.maximo = si;
+        int e = fijar(disp, &p);
+        if (e) {
+            fprintf(stderr, "impulso no disponible (%d)\n", e);
+            fflush(stderr);
+            fijar = nullptr;
+        }
+        puesto = si;
+    }
+};
+
 struct Codificador {
     NV_ENCODE_API_FUNCTION_LIST f = {NV_ENCODE_API_FUNCTION_LIST_VER};
     void* enc = nullptr;
@@ -176,7 +215,10 @@ struct Codificador {
         morir(que, e);
     }
 
-    void abrir(ID3D11Device* disp, UINT w, UINT h, unsigned mbps, unsigned cq) {
+    void abrir(ID3D11Device* disp, UINT w, UINT h, unsigned mbps, unsigned cq, int preset) {
+        const GUID presets[] = {NV_ENC_PRESET_P1_GUID, NV_ENC_PRESET_P2_GUID, NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P4_GUID,
+                                NV_ENC_PRESET_P5_GUID, NV_ENC_PRESET_P6_GUID, NV_ENC_PRESET_P7_GUID};
+        const GUID elegido = presets[std::clamp(preset, 1, 7) - 1];
         ancho = w;
         alto = h;
         HMODULE m = LoadLibraryW(L"nvEncodeAPI64.dll");
@@ -191,7 +233,7 @@ struct Codificador {
         ok(f.nvEncOpenEncodeSessionEx(&s, &enc), "nvEncOpenEncodeSessionEx");
 
         NV_ENC_PRESET_CONFIG pre = {NV_ENC_PRESET_CONFIG_VER, {NV_ENC_CONFIG_VER}};
-        ok(f.nvEncGetEncodePresetConfigEx(enc, NV_ENC_CODEC_H264_GUID, NV_ENC_PRESET_P2_GUID,
+        ok(f.nvEncGetEncodePresetConfigEx(enc, NV_ENC_CODEC_H264_GUID, elegido,
                                           NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &pre), "nvEncGetEncodePresetConfigEx");
         NV_ENC_CONFIG c = pre.presetCfg;
         c.profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
@@ -226,7 +268,7 @@ struct Codificador {
 
         NV_ENC_INITIALIZE_PARAMS i = {NV_ENC_INITIALIZE_PARAMS_VER};
         i.encodeGUID = NV_ENC_CODEC_H264_GUID;
-        i.presetGUID = NV_ENC_PRESET_P2_GUID;
+        i.presetGUID = elegido;
         i.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
         i.encodeWidth = i.darWidth = w;
         i.encodeHeight = i.darHeight = h;
@@ -302,6 +344,7 @@ struct Codificador {
         a.assign(1, l.pictureType == NV_ENC_PIC_TYPE_IDR);
         agregar(a, hora);
         agregar(a, tomado);
+        agregar(a, reloj());
         porNal((const uint8_t*)l.bitstreamBufferPtr, l.bitstreamSizeInBytes, [&](const uint8_t* d, size_t n) {
             uint8_t t = d[0] & 31;
             if (t == 7 || t == 8 || t == 9) return;  // la cabecera ya se mando
@@ -318,7 +361,17 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 4) morir("faltan argumentos");
     _setmode(_fileno(stdout), _O_BINARY);
     unsigned mbps = _wtoi(argv[2]), cq = _wtoi(argv[3]);
-    const int vivo = argc > 5 ? _wtoi(argv[4]) : 0, paso = argc > 5 ? _wtoi(argv[5]) : 0;
+    auto opcion = [&](const wchar_t* nombre, int falta) {
+        const size_t n = wcslen(nombre);
+        for (int i = 4; i < argc; i++)
+            if (!wcsncmp(argv[i], nombre, n) && argv[i][n] == L'=') return _wtoi(argv[i] + n + 1);
+        return falta;
+    };
+    const int vivo = opcion(L"vivo", 0), paso = opcion(L"paso", 8), impulso = opcion(L"impulso", 0);
+    // Windows 11 frena los programas que estan en segundo plano, y este siempre lo esta.
+    PROCESS_POWER_THROTTLING_STATE plena = {PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                                            PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4 /* IGNORE_TIMER_RESOLUTION */, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &plena, sizeof plena);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     cupos = CreateSemaphoreW(nullptr, 0, 1000, nullptr);
@@ -329,7 +382,9 @@ int wmain(int argc, wchar_t** argv) {
     cap.abrir(argv[1]);
     fprintf(stderr, "capturando %ux%u\n", cap.ancho, cap.alto);
     fflush(stderr);
-    if (mbps) cod.abrir(cap.disp, cap.ancho, cap.alto, mbps, cq);
+    if (mbps) cod.abrir(cap.disp, cap.ancho, cap.alto, mbps, cq, opcion(L"preset", 2));
+    static Impulso fuerza;
+    if (mbps && impulso) fuerza.abrir(cap.disp);
 
     // Quien marca el ritmo es el iPad, que da cupo al terminar de descomprimir. Este minimo es solo un seguro:
     // medido en una RTX 4060, un tope de 120 por segundo subia la espera de 2,9 a 5,7 ms.
@@ -354,8 +409,11 @@ int wmain(int argc, wchar_t** argv) {
             DXGI_OUTDUPL_FRAME_INFO info = {};
             Com<IDXGIResource> rec;
             // Con la imagen quieta se repasa dos veces, para afinar lo que quedo muy comprimido al moverse.
-            const bool despierto = vivo && hayImagen && reloj() - actividad < frec.QuadPart * vivo / 1000;
-            HRESULT r = cap.dup->AcquireNextFrame(despierto ? paso : hayImagen && repasos < 2 ? 60 : vivo ? 30 : 250, &info, &rec);
+            const int64_t quieto = (reloj() - actividad) * 1000 / frec.QuadPart;
+            const bool despierto = vivo && hayImagen && quieto < vivo;
+            if (impulso) fuerza.poner(quieto < impulso);
+            // Se asoma seguido aunque nada cambie, para enterarse pronto de que el cursor se movio.
+            HRESULT r = cap.dup->AcquireNextFrame(despierto ? paso : hayImagen && repasos < 2 ? 60 : vivo || impulso ? 30 : 250, &info, &rec);
             if (r == DXGI_ERROR_WAIT_TIMEOUT) {
                 if (hayImagen && (pedirClave || despierto || repasos < 2)) {
                     repasos++;
@@ -370,8 +428,8 @@ int wmain(int argc, wchar_t** argv) {
                 continue;
             }
             if (FAILED(r)) morir("AcquireNextFrame", r);
-            if (info.LastPresentTime.QuadPart || !hayImagen) {
-                tomado = actividad = reloj();  // si es 0, solo se movio el cursor
+            if (info.LastPresentTime.QuadPart || !hayImagen) {  // si es 0, solo se movio el cursor
+                tomado = actividad = reloj();
                 if (cod.enc) {
                     Com<ID3D11Texture2D> t;
                     rec->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t);
@@ -391,6 +449,7 @@ int wmain(int argc, wchar_t** argv) {
             std::vector<uint8_t> a(1, primero);
             agregar(a, hora);
             agregar(a, tomado);
+            agregar(a, reloj());
             mandar(2, a);
         }
         primero = false;

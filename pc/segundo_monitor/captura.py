@@ -79,7 +79,7 @@ def _nvidia_al_instante(monitor, mbps, fps, veces, raton):
             "-bsf:v", "h264_metadata=level=5.2"]
 
 
-def opciones(monitor, mbps, fps, cursor_aparte=False, vivo=(0, 0)):
+def opciones(monitor, mbps, fps, cursor_aparte=False, extras=()):
     """Formas de capturar el monitor, de la mejor a la mas compatible: (nombre, argumentos)."""
     lista, raton = [], 0 if cursor_aparte else 1
     if monitor.get("salida") is not None:
@@ -103,7 +103,7 @@ def opciones(monitor, mbps, fps, cursor_aparte=False, vivo=(0, 0)):
         # en un monitor de 60 Hz: cuadros repetidos que solo ocupaban el cable y el iPad.
         if cursor_aparte and ruta_propia().exists():
             cq, tope = {20: (27, 45), 40: (23, 80)}.get(mbps, (19, 120))
-            salida.insert(0, (PROPIA, [monitor["nombre"], str(tope), str(cq), *map(str, vivo)]))
+            salida.insert(0, (PROPIA, [monitor["nombre"], str(tope), str(cq), *extras]))
         salida.insert(1 if salida[0][0] == PROPIA else 0, ("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps, 4 if monitor.get("hz", 60) > 100 else 2, raton)))
     return salida
 
@@ -126,7 +126,7 @@ class Captura:
     """Un proceso de ffmpeg. Usalo con `with` e iteralo: (tipo, clave, datos, hora)."""
 
     orden = None  # ffmpeg no recibe ordenes
-    tomado = 0  # cuando se tomo el ultimo cuadro, si se sabe
+    tomado = comprimido = 0  # horas del ultimo cuadro, si se saben
 
     def __init__(self, ffmpeg, argumentos, registro=None):
         self.ultimas = collections.deque(maxlen=12)
@@ -203,9 +203,9 @@ class CapturaPropia(Captura):
             if tipo == 1:
                 yield "config", True, datos, 0
             else:
-                clave, hora, tomado = struct.unpack_from(">Bqq", datos)
-                self.tomado = tomado / frecuencia
-                yield "cuadro", bool(clave), datos[17:], hora / frecuencia
+                clave, hora, tomado, comprimido = struct.unpack_from(">Bqqq", datos)
+                self.tomado, self.comprimido = tomado / frecuencia, comprimido / frecuencia
+                yield "cuadro", bool(clave), datos[25:], hora / frecuencia
 
 
 def _frecuencia():

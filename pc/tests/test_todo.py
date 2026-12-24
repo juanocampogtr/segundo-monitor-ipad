@@ -294,7 +294,7 @@ def test_experimentos(caplog):
     m.al_conectar = listos.append
     m.iniciar()
     assert hasta(lambda: listos)
-    assert listos == [m.sesion] and ip.modos == [(0, 8.0, 3, 0)]
+    assert listos == [m.sesion] and ip.modos == [(1, 2.0, 3, 0)]
 
     class Nada:
         poll = lambda s: None
@@ -303,7 +303,7 @@ def test_experimentos(caplog):
     with caplog.at_level(logging.INFO):
         retraso.experimentar(m, [], lambda mon: Nada(), [dict(tipo=1, azar=1, girada=1, segundos=1)], logging.getLogger("x"))
     assert hasta(lambda: len(ip.modos) == 3)
-    assert ip.modos[1:] == [(1, 8.0, 3, P.DETALLAR | P.GIRADA | P.AZAR), (0, 8.0, 3, 0)]
+    assert ip.modos[1:] == [(1, 2.0, 3, P.DETALLAR | P.GIRADA | P.AZAR), (1, 2.0, 3, 0)]
     r = json.loads(next(x for x in caplog.messages if x.startswith("experimento {")).split(" ", 1)[1])
     assert r["cuadros"] > 10 and 14 <= sum(x or 0 for x in r["pasos"]) <= 40, r
     assert hasta(lambda: len(listos) == 1 and m.stats["fps"] > 10)
@@ -332,7 +332,7 @@ def test_captura_propia_va_primero_solo_con_cursor_aparte(monkeypatch, tmp_path)
     (tmp_path / "captura.exe").write_bytes(b"")
     monkeypatch.setattr(captura, "ruta_propia", lambda: tmp_path / "captura.exe")
     con = captura.opciones(base, 20, 60, True)
-    assert [o[0] for o in con[:3]] == [captura.PROPIA, "NVIDIA al instante", "NVIDIA directo"] and con[0][1] == ["x", "45", "27", "0", "0"]
+    assert [o[0] for o in con[:3]] == [captura.PROPIA, "NVIDIA al instante", "NVIDIA directo"] and con[0][1] == ["x", "45", "27"]
     assert captura.PROPIA not in dict(captura.opciones(base, 20, 60, False))
     assert "draw_mouse=0" in " ".join(con[1][1]) and "draw_mouse=1" in " ".join(captura.opciones(base, 20, 60)[0][1])
 
@@ -342,7 +342,7 @@ def test_captura_propia_lee_y_da_cupo(monkeypatch, tmp_path):
     falso.write_text("#!/usr/bin/env python3\nimport sys,struct\no=sys.stdout.buffer\n"
                      "o.write(struct.pack('>BI',1,3)+b'abc');o.flush()\n"
                      "n=0\nwhile True:\n b=sys.stdin.buffer.raw.read(1)\n if not b: break\n"
-                     " d=struct.pack('>Bqq',b==b'K' or n==0,20000000,30000000)+bytes([n]);n+=1\n o.write(struct.pack('>BI',2,len(d))+d);o.flush()\n")
+                     " d=struct.pack('>Bqqq',b==b'K' or n==0,20000000,30000000,40000000)+bytes([n]);n+=1\n o.write(struct.pack('>BI',2,len(d))+d);o.flush()\n")
     falso.chmod(0o755)
     monkeypatch.setattr(captura, "ruta_propia", lambda: falso)
     if pantallas.WINDOWS:
@@ -351,7 +351,7 @@ def test_captura_propia_lee_y_da_cupo(monkeypatch, tmp_path):
         it = iter(c)
         assert next(it) == ("config", True, b"abc", 0)
         assert next(it) == ("cuadro", True, b"\0", 2.0) and next(it) == ("cuadro", False, b"\1", 2.0)
-        assert c.tomado == 3.0
+        assert (c.tomado, c.comprimido) == (3.0, 4.0)
         c.orden(b"K")
         assert next(it) == ("cuadro", True, b"\2", 2.0)
 

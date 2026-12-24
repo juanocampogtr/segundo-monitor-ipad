@@ -14,7 +14,11 @@ log = logging.getLogger("segundo_monitor")
 CALIDADES = {"Fluida": 20, "Equilibrada": 40, "Máxima": 80}
 PANTALLA_CAMBIO = "887a0026"  # DXGI_ERROR_ACCESS_LOST
 EN_VUELO = 3  # cuadros enviados sin confirmar; limita el retraso acumulado
-MODO = dict(tipo=0, margen=8, lienzos=3, banderas=0)  # como muestra el iPad la imagen
+# Como muestra el iPad la imagen. Medido en un iPad 9 con la imagen en movimiento: con CADisplayLink (tipo 0) esperaba
+# 43 ms, porque se formaba una cola de dos refrescos; con CAMetalDisplayLink (tipo 1) siempre sale en el siguiente, y
+# alcanza con 1 ms de margen. Girar la capa o UIUpdateLink no mejoran mas.
+MODO = dict(tipo=1, margen=2, lienzos=3, banderas=0)
+IMPULSO = 3000  # ms a plena velocidad de la tarjeta tras cada cambio
 
 
 class SinMonitor(Exception):
@@ -200,7 +204,7 @@ class Motor:
             ops = captura.opciones_prueba(monitor["ancho"], monitor["alto"], min(mbps, 20), 30,
                                           self.prueba if isinstance(self.prueba, str) else None)
         else:
-            ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte, self.aj.get("vivo") or (0, 0))
+            ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte, self.aj.get("extras") or [f"impulso={IMPULSO}"])
         clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("hz"), monitor.get("adaptador"), s.cursor_aparte)
         ops = sorted(ops, key=lambda o: o[0] != self.preferida.get(clave))
         ultimo, reintentos = "", 0
@@ -226,7 +230,7 @@ class Motor:
                             self.preferida[clave] = nombre
                             self.stats["metodo"] = nombre
                             self._estado("conectado", f"{monitor['ancho']} × {monitor['alto']}" + (f" a {monitor['hz']} Hz" if monitor.get("hz") else ""))
-                        s.cuadro(es_clave, datos, hora, cap.tomado)
+                        s.cuadro(es_clave, datos, hora, cap.tomado, cap.comprimido)
                         enviados += 1
                         if self.al_conectar and not s.avisada:
                             s.avisada = True
@@ -317,11 +321,11 @@ class _Sesion:
                 del self.enviados[viejo]
         if t is None or not self.reloj.listo:
             return
-        hora, tomado, t = t
+        hora, tomado, comprimido, t = t
         llegada = self.reloj.a_pc(recibido)
         # Solo la captura propia sabe cuando dibujo Windows.
-        entrega, comprimir = ((tomado - hora) * 1000, (t - tomado) * 1000) if hora and tomado else (None, None)
-        self.pasos.append((entrega, comprimir, (llegada - t) * 1000, (listo - recibido) * 1000, (visto - listo) * 1000))
+        antes = ((tomado - hora) * 1000, (comprimido - tomado) * 1000, (t - comprimido) * 1000) if hora and tomado else (None,) * 3
+        self.pasos.append((*antes, (llegada - t) * 1000, (listo - recibido) * 1000, (visto - listo) * 1000))
         if len(self.pasos) % 30 == 0:
             self.m.stats["vista"] = round(statistics.median(sum(x or 0 for x in p) for p in list(self.pasos)[-60:]))
 
@@ -333,7 +337,7 @@ class _Sesion:
             self.fin.set()
             raise
 
-    def cuadro(self, clave, datos, hora=0, tomado=0):
+    def cuadro(self, clave, datos, hora=0, tomado=0, comprimido=0):
         if not self.cupo.acquire(timeout=5) or self.fin.is_set():
             self.fin.set()
             raise P.Cerrado("el iPad dejo de responder")
@@ -341,7 +345,7 @@ class _Sesion:
         with self.candado:
             self.salidas[self.numero] = time.perf_counter()
             if "tiempos" in self.capacidades:
-                self.enviados[self.numero] = (hora, tomado, time.perf_counter())
+                self.enviados[self.numero] = (hora, tomado, comprimido, time.perf_counter())
         self.enviar(P.empacar(P.CUADRO, self.numero.to_bytes(4, "big") + bytes([clave]) + datos))
         self.b_stats += len(datos)
 

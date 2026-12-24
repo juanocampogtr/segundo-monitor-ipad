@@ -112,7 +112,7 @@ def medir(sesion, monitor, comando, veces=60):
     return r + "\n" + resumen_pasos(list(sesion.pasos))
 
 
-PASOS = ("Windows la entrega", "comprimir", "cable", "descomprimir", "esperar la pantalla del iPad")
+PASOS = ("Windows la entrega", "comprimir", "salir del PC", "cable", "descomprimir", "esperar la pantalla del iPad")
 
 
 def medianas(pasos):
@@ -135,13 +135,13 @@ def experimentar(motor, comando, lanzar_animacion, lista, registro):
             s = motor.sesion
             if not s or s.fin.is_set():
                 return registro.info("experimento: se corto la conexion")
-            antes = (motor.aj.get("vivo"), motor.aj.get("hz"))
-            motor.aj["vivo"], motor.aj["hz"] = e.get("vivo"), e.get("hz")
-            if antes != (motor.aj["vivo"], motor.aj["hz"]):
+            antes = (motor.aj.get("extras"), motor.aj.get("hz"))
+            motor.aj["extras"], motor.aj["hz"] = e.get("extras"), e.get("hz")
+            if antes != (motor.aj["extras"], motor.aj["hz"]):
                 motor.aplicar_ajustes()
                 s.fin.wait(4)
             banderas = P.DETALLAR * bool(e.get("detalle", 1)) | P.GIRADA * bool(e.get("girada")) | P.AZAR * bool(e.get("azar")) | P.FIJO * bool(e.get("fijo"))
-            s.enviar(P.empacar_modo(e.get("tipo", 0), e.get("margen", 8), e.get("lienzos", 3), banderas))
+            s.enviar(P.empacar_modo(e.get("tipo", motor.modo["tipo"]), e.get("margen", motor.modo["margen"]), e.get("lienzos", 3), banderas))
             r = dict(n=n, **e)
             if e.get("segundos"):
                 if not animacion or animacion.poll() is not None:
@@ -173,7 +173,7 @@ def experimentar(motor, comando, lanzar_animacion, lista, registro):
     finally:
         if animacion:
             animacion.kill()
-        motor.aj.pop("vivo", None)
+        motor.aj.pop("extras", None)
         motor.aj.pop("hz", None)
         motor.aplicar_ajustes()
         if motor.sesion:
