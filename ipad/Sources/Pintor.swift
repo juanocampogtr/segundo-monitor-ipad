@@ -1,4 +1,5 @@
-import AVFoundation
+import CoreVideo
+import Foundation
 import Metal
 import QuartzCore
 import UIKit
@@ -79,7 +80,7 @@ final class Pintor: NSObject {
         capa.allowsNextDrawableTimeout = true
         let h = Thread { [weak self] in
             guard let self else { return }
-            let l = CADisplayLink(target: self, selector: #selector(self.refresco))
+            let l = CADisplayLink(target: self, selector: #selector(Pintor.refresco(_:)))
             l.add(to: .current, forMode: .common)
             self.enlace = l
             while !Thread.current.isCancelled { RunLoop.current.run(mode: .default, before: .distantFuture) }
@@ -169,27 +170,33 @@ final class Pintor: NSObject {
         guard let e = orden.makeRenderCommandEncoder(descriptor: pase) else { return }
 
         let ancho = Double(CVPixelBufferGetWidth(c.imagen)), alto = Double(CVPixelBufferGetHeight(c.imagen))
-        let r = AVMakeRect(aspectRatio: CGSize(width: ancho, height: alto), insideRect: CGRect(origin: .zero, size: t))
+        let tw = Double(t.width), th = Double(t.height)
+        let escala = min(tw / ancho, th / alto)  // de píxel del video a píxel de la pantalla
+        let rw = (ancho * escala).rounded(), rh = (alto * escala).rounded()
+        let rx = ((tw - rw) / 2).rounded(), ry = ((th - rh) / 2).rounded()
         // Rectángulos en coordenadas de Metal: x, y de la esquina superior izquierda, ancho y alto.
         func caja(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> SIMD4<Float> {
-            SIMD4(Float(x / t.width * 2 - 1), Float(1 - y / t.height * 2), Float(w / t.width * 2), Float(-h / t.height * 2))
+            let x0 = Float(x / tw * 2 - 1), y0 = Float(1 - y / th * 2)
+            let w0 = Float(w / tw * 2), h0 = Float(-h / th * 2)
+            return SIMD4<Float>(x0, y0, w0, h0)
         }
-        var zona = caja(r.minX, r.minY, r.width, r.height)
+        var zona = caja(rx, ry, rw, rh)
         e.setRenderPipelineState(tuboVideo)
         e.setVertexBytes(&zona, length: 16, index: 0)
         let matriz = CVBufferCopyAttachment(c.imagen, kCVImageBufferYCbCrMatrixKey, nil) as? String
-        var k709: SIMD2<Float> = matriz == (kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String) ? SIMD2(0.2126, 0.0722) : SIMD2(0.299, 0.114)
+        let es709 = matriz == (kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String)
+        var k709 = es709 ? SIMD2<Float>(0.2126, 0.0722) : SIMD2<Float>(0.299, 0.114)
         e.setFragmentBytes(&k709, length: 8, index: 0)
         e.setFragmentTexture(ty, index: 0)
         e.setFragmentTexture(tuv, index: 1)
         e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         if let k, let p {
-            let f = r.width / ancho, s = Double(k.escala) * f
+            let f = Double(k.escala) * escala
             // Al píxel entero, para que la flecha se vea nítida.
-            let x = (r.minX + Double(p.x) * r.width - Double(k.centro.x) * s).rounded()
-            let y = (r.minY + Double(p.y) * r.height - Double(k.centro.y) * s).rounded()
-            var flecha = caja(x, y, Double(k.textura.width) * s, Double(k.textura.height) * s)
-            e.setScissorRect(MTLScissorRect(x: Int(r.minX), y: Int(r.minY), width: Int(r.width), height: Int(r.height)))
+            let px = rx + Double(p.x) * rw, py = ry + Double(p.y) * rh
+            let x = (px - Double(k.centro.x) * f).rounded(), y = (py - Double(k.centro.y) * f).rounded()
+            var flecha = caja(x, y, Double(k.textura.width) * f, Double(k.textura.height) * f)
+            e.setScissorRect(MTLScissorRect(x: Int(rx), y: Int(ry), width: Int(rw), height: Int(rh)))
             e.setRenderPipelineState(tuboCursor)
             e.setVertexBytes(&flecha, length: 16, index: 0)
             e.setFragmentTexture(k.textura, index: 0)
