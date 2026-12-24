@@ -10,11 +10,14 @@ jobs:
   recoger:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env: {ENLACE: "${{ inputs.enlace }}", HUELLA: "${{ inputs.huella }}", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
     steps:
       - name: Descargar y comprobar
         run: |
           set -euo pipefail
+          # Se leen del evento, no de variables, para que el enlace no quede en el registro publico.
+          ENLACE=$(jq -r .inputs.enlace "$GITHUB_EVENT_PATH"); echo "::add-mask::$ENLACE"
+          HUELLA=$(jq -r .inputs.huella "$GITHUB_EVENT_PATH")
           [[ "$ENLACE" == https://api.codemagic.io/* ]] || { echo "El enlace no es de Codemagic"; exit 1; }
           curl -fsSL --proto '=https' -o SegundoMonitor-sin-firmar.ipa "$ENLACE"
           echo "$HUELLA  SegundoMonitor-sin-firmar.ipa" | sha256sum -c -
@@ -24,4 +27,7 @@ jobs:
           print(p['CFBundleIdentifier'], p['CFBundleShortVersionString'], p['CFBundleVersion'])
           assert p['CFBundleIdentifier'] == 'com.juanocampo.segundomonitor'"
       - name: Publicar
-        run: gh release upload ipad SegundoMonitor-sin-firmar.ipa --clobber
+        run: |
+          # La version que habia queda guardada, por si hay que devolverse.
+          gh release download ipad -p SegundoMonitor-sin-firmar.ipa -O SegundoMonitor-anterior.ipa
+          gh release upload ipad SegundoMonitor-anterior.ipa SegundoMonitor-sin-firmar.ipa --clobber
