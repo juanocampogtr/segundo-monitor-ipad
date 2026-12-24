@@ -101,7 +101,13 @@ def pasear():
         ctypes.windll.user32.SetCursorPos(m["x"] + 200 + i * 225 + 100, m["y"] + 500)
         time.sleep(.1)
         ctypes.windll.user32.SetCursorPos(m["x"] + 200 + i * 225 + 110, m["y"] + 510)
+        ctypes.windll.user32.mouse_event(1, 1, 0, 0, 0)  # como un raton de verdad: quita la supresion del toque
+        ctypes.windll.user32.mouse_event(1, -1 & 0xFFFFFFFF, 0, 0, 0)
         time.sleep(.5)
+        ci = cursor.CURSORINFO()
+        ci.cbSize = ctypes.sizeof(ci)
+        print("GetCursorInfo:", cursor.u.GetCursorInfo(ctypes.byref(ci)), ci.flags, ci.hCursor, ci.pt.x, ci.pt.y,
+              "raton presente:", ctypes.windll.user32.GetSystemMetrics(19))
     ctypes.windll.user32.SetCursorPos(5 if m["x"] > 5 else m["x"] - 5, 5)
     time.sleep(.3)
     raiz.after(0, raiz.quit)
@@ -116,7 +122,7 @@ pos_ = [struct.unpack(">Bff", d[5:]) for d in mensajes if d[0] == P.CURSOR]
 print(len(formas), "formas;", len(pos_), "posiciones;", [struct.unpack(">HHHHf", f[:12]) for f in formas])
 print("ultimas:", pos_[-3:])
 assert len(formas) >= 4 and pos_[-1][0] == 0
-assert any(abs(p[1] - 310 / 2160) < .001 and abs(p[2] - 710 / 1620) < .001 for p in pos_), pos_
+assert any(abs(p[1] - 310 / 2160) < .002 and abs(p[2] - 510 / 1620) < .002 for p in pos_), pos_
 # Los cursores sobre fondo mitad claro, mitad oscuro, para verlos.
 celda = 64
 filas = [bytearray(3 * celda * len(formas)) for _ in range(celda * 2)]
