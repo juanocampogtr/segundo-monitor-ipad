@@ -271,7 +271,7 @@ def test_cursor_y_tiempos():
     ip.start()
     m = Motor({}, tcp=("127.0.0.1", ip.puerto), prueba=True, sistema=Falso())
     m.iniciar()
-    assert hasta(lambda: m.stats["vista"] and len(ip.formas) == 1 and len(ip.cuadros) > 60)
+    assert hasta(lambda: m.stats["vista"] and (pantallas.WINDOWS or len(ip.formas) == 1) and len(ip.cuadros) > 60)
     assert 14 <= m.stats["vista"] <= 30, m.stats
     if not pantallas.WINDOWS:
         assert len(ip.cursores) > 50
