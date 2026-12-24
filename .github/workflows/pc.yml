@@ -32,13 +32,18 @@ jobs:
           7z e ff.zip -y > /dev/null
           ./ffmpeg.exe -version | head -1
           cygpath -w "$PWD" >> "$GITHUB_PATH"
+      - name: Compilar la captura propia
+        shell: bash
+        run: |
+          g++ --version | head -1
+          g++ -std=c++17 -O2 -Wall -municode -static -o captura.exe captura/captura.cpp -ld3d11 -ldxgi -lole32 -luser32
       - run: pip install pytest pyinstaller
       - run: python -m pytest -q tests
       - name: Captura real de Windows
         run: python tests/captura_real.py
       - name: Empaquetar
         run: |
-          pyinstaller --noconfirm --windowed --name SegundoMonitor --icon icono.ico --add-binary "ffmpeg.exe;." --add-data "preparar_monitor.ps1;." --add-data "icono.ico;." --add-data "LICENCIA-FFMPEG.txt;." main.py
+          pyinstaller --noconfirm --windowed --name SegundoMonitor --icon icono.ico --add-binary "ffmpeg.exe;." --add-binary "captura.exe;." --add-data "preparar_monitor.ps1;." --add-data "icono.ico;." --add-data "LICENCIA-FFMPEG.txt;." main.py
       - name: Abrir el programa empaquetado
         shell: pwsh
         run: |

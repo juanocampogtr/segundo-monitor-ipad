@@ -1,0 +1,363 @@
+// Captura un monitor y lo comprime en la tarjeta NVIDIA con el menor retraso posible.
+//
+//   captura.exe \\.\DISPLAY5 <mbps> <cq>        comprime y escribe por la salida estandar
+//   captura.exe \\.\DISPLAY5 0 0                solo captura (para probar sin tarjeta NVIDIA)
+//
+// Salida: tipo u8, largo u32 (big endian), contenido.
+//   1 = avcC      2 = cuadro: clave u8, hora en que Windows lo presento i64 (QPC, big endian), H.264 con largos
+// Entrada, un byte por orden:  '+' = cabe un cuadro mas    'K' = el siguiente debe ser completo    'Q' = salir
+//
+// Se despierta cuando Windows presenta una imagen, no a intervalos. Si el iPad va atrasado no comprime nada:
+// espera y toma lo mas nuevo, asi que nunca se forma una cola de cuadros viejos.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <fcntl.h>
+#include <io.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <atomic>
+#include <string>
+#include <vector>
+#include "nvEncodeAPI.h"
+
+template <class T> struct Com {
+    T* p = nullptr;
+    ~Com() { soltar(); }
+    void soltar() { if (p) { p->Release(); p = nullptr; } }
+    T** operator&() { soltar(); return &p; }
+    T* operator->() const { return p; }
+    operator T*() const { return p; }
+    Com() = default;
+    Com(const Com&) = delete;
+    Com& operator=(const Com&) = delete;
+};
+
+[[noreturn]] static void morir(const char* que, long codigo = 0) {
+    fprintf(stderr, "Error: %s (0x%lx)\n", que, (unsigned long)codigo);
+    fflush(stderr);
+    ExitProcess(1);
+}
+
+static std::atomic<bool> pedirClave{false};
+static HANDLE cupos;
+
+static DWORD WINAPI leerOrdenes(void*) {
+    HANDLE e = GetStdHandle(STD_INPUT_HANDLE);
+    char b[64];
+    DWORD n;
+    while (ReadFile(e, b, sizeof b, &n, nullptr) && n) {
+        for (DWORD i = 0; i < n; i++) {
+            if (b[i] == '+') ReleaseSemaphore(cupos, 1, nullptr);
+            else if (b[i] == 'K') pedirClave = true;
+            else if (b[i] == 'Q') ExitProcess(0);
+        }
+    }
+    ExitProcess(0);  // el programa principal se cerro
+}
+
+static void escribir(const void* datos, size_t n) {
+    static HANDLE s = GetStdHandle(STD_OUTPUT_HANDLE);
+    const char* p = (const char*)datos;
+    while (n) {
+        DWORD k;
+        if (!WriteFile(s, p, (DWORD)n, &k, nullptr)) ExitProcess(0);
+        p += k;
+        n -= k;
+    }
+}
+
+static void mandar(uint8_t tipo, const std::vector<uint8_t>& a) {
+    static std::vector<uint8_t> todo;
+    uint32_t n = (uint32_t)a.size();
+    todo.assign({tipo, uint8_t(n >> 24), uint8_t(n >> 16), uint8_t(n >> 8), uint8_t(n)});
+    todo.insert(todo.end(), a.begin(), a.end());
+    escribir(todo.data(), todo.size());
+}
+
+// Recorre las unidades NAL de un flujo con marcas 00 00 01.
+template <class F> static void porNal(const uint8_t* d, size_t n, F f) {
+    size_t ini = SIZE_MAX, i = 0;
+    while (i + 3 <= n) {
+        if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) {
+            if (ini != SIZE_MAX) {
+                size_t fin = i;
+                while (fin > ini && d[fin - 1] == 0) fin--;
+                f(d + ini, fin - ini);
+            }
+            ini = i + 3;
+            i += 3;
+        } else {
+            i++;
+        }
+    }
+    if (ini != SIZE_MAX && n > ini) f(d + ini, n - ini);
+}
+
+struct Captura {
+    Com<ID3D11Device> disp;
+    Com<ID3D11DeviceContext> ctx;
+    Com<IDXGIOutput1> salida;
+    Com<IDXGIOutputDuplication> dup;
+    UINT ancho = 0, alto = 0;
+
+    void abrir(const wchar_t* nombre) {
+        Com<IDXGIFactory1> fab;
+        if (HRESULT r = CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&fab); FAILED(r)) morir("CreateDXGIFactory1", r);
+        for (UINT a = 0;; a++) {
+            Com<IDXGIAdapter1> ad;
+            if (fab->EnumAdapters1(a, &ad) != S_OK) morir("no encontre ese monitor");
+            for (UINT o = 0;; o++) {
+                Com<IDXGIOutput> s;
+                if (ad->EnumOutputs(o, &s) != S_OK) break;
+                DXGI_OUTPUT_DESC d;
+                s->GetDesc(&d);
+                if (wcscmp(d.DeviceName, nombre)) continue;
+                HRESULT r = D3D11CreateDevice(ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                              nullptr, 0, D3D11_SDK_VERSION, &disp, nullptr, &ctx);
+                if (FAILED(r)) morir("D3D11CreateDevice", r);
+                Com<IDXGIDevice> dx;
+                if (SUCCEEDED(disp->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx))) dx->SetGPUThreadPriority(7);
+                if (FAILED(r = s->QueryInterface(__uuidof(IDXGIOutput1), (void**)&salida))) morir("IDXGIOutput1", r);
+                if (!duplicar()) morir("DuplicateOutput");
+                return;
+            }
+        }
+    }
+
+    // Tras un aviso de permisos o un cambio de pantalla, Windows invalida la captura; se retoma sola.
+    bool duplicar() {
+        for (int i = 0; i < 40; i++) {
+            HRESULT r = salida->DuplicateOutput(disp, &dup);
+            if (SUCCEEDED(r)) {
+                DXGI_OUTDUPL_DESC d;
+                dup->GetDesc(&d);
+                if (d.ModeDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) morir("formato de pantalla no compatible", d.ModeDesc.Format);
+                if (ancho && (ancho != d.ModeDesc.Width || alto != d.ModeDesc.Height)) return false;
+                ancho = d.ModeDesc.Width;
+                alto = d.ModeDesc.Height;
+                return true;
+            }
+            if (r == DXGI_ERROR_UNSUPPORTED) morir("DuplicateOutput no compatible", r);
+            Sleep(50);
+        }
+        return false;
+    }
+};
+
+struct Codificador {
+    NV_ENCODE_API_FUNCTION_LIST f = {NV_ENCODE_API_FUNCTION_LIST_VER};
+    void* enc = nullptr;
+    Com<ID3D11Texture2D> textura;
+    NV_ENC_REGISTERED_PTR registrada = nullptr;
+    NV_ENC_OUTPUT_PTR flujo = nullptr;
+    uint32_t cuadros = 0;
+    UINT ancho, alto;
+
+    void ok(NVENCSTATUS e, const char* que) {
+        if (e == NV_ENC_SUCCESS) return;
+        fprintf(stderr, "NVENC: %s\n", enc && f.nvEncGetLastErrorString ? f.nvEncGetLastErrorString(enc) : "");
+        morir(que, e);
+    }
+
+    void abrir(ID3D11Device* disp, UINT w, UINT h, unsigned mbps, unsigned cq) {
+        ancho = w;
+        alto = h;
+        HMODULE m = LoadLibraryW(L"nvEncodeAPI64.dll");
+        if (!m) morir("no hay tarjeta NVIDIA");
+        auto crear = (NVENCSTATUS(NVENCAPI*)(NV_ENCODE_API_FUNCTION_LIST*))(void*)GetProcAddress(m, "NvEncodeAPICreateInstance");
+        if (!crear) morir("controlador de NVIDIA muy antiguo");
+        ok(crear(&f), "NvEncodeAPICreateInstance");
+        NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS s = {NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER};
+        s.device = disp;
+        s.deviceType = NV_ENC_DEVICE_TYPE_DIRECTX;
+        s.apiVersion = NVENCAPI_VERSION;
+        ok(f.nvEncOpenEncodeSessionEx(&s, &enc), "nvEncOpenEncodeSessionEx");
+
+        NV_ENC_PRESET_CONFIG pre = {NV_ENC_PRESET_CONFIG_VER, {NV_ENC_CONFIG_VER}};
+        ok(f.nvEncGetEncodePresetConfigEx(enc, NV_ENC_CODEC_H264_GUID, NV_ENC_PRESET_P2_GUID,
+                                          NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &pre), "nvEncGetEncodePresetConfigEx");
+        NV_ENC_CONFIG c = pre.presetCfg;
+        c.profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
+        c.gopLength = NVENC_INFINITE_GOPLENGTH;
+        c.frameIntervalP = 1;
+        auto& r = c.rcParams;
+        r.rateControlMode = NV_ENC_PARAMS_RC_VBR;
+        r.averageBitRate = 0;
+        r.maxBitRate = mbps * 1000000u;
+        r.vbvBufferSize = r.vbvInitialDelay = r.maxBitRate / 60;  // ningun cuadro ocupa el cable mas de su turno
+        r.targetQuality = (uint8_t)cq;
+        r.zeroReorderDelay = 1;
+        r.enableLookahead = 0;
+        r.multiPass = NV_ENC_MULTI_PASS_DISABLED;
+        auto& h4 = c.encodeCodecConfig.h264Config;
+        h4.idrPeriod = NVENC_INFINITE_GOPLENGTH;
+        h4.level = NV_ENC_LEVEL_H264_52;
+        h4.repeatSPSPPS = 0;
+        h4.disableSPSPPS = 0;
+        h4.outputAUD = 0;
+        h4.sliceMode = 3;
+        h4.sliceModeData = 1;
+        auto& v = h4.h264VUIParameters;
+        v.videoSignalTypePresentFlag = 1;
+        v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
+        v.videoFullRangeFlag = 0;
+        v.colourDescriptionPresentFlag = 1;
+        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_BT470BG;  // asi convierte NVENC cuando recibe RGB
+        v.bitstreamRestrictionFlag = 1;
+
+        NV_ENC_INITIALIZE_PARAMS i = {NV_ENC_INITIALIZE_PARAMS_VER};
+        i.encodeGUID = NV_ENC_CODEC_H264_GUID;
+        i.presetGUID = NV_ENC_PRESET_P2_GUID;
+        i.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
+        i.encodeWidth = i.darWidth = w;
+        i.encodeHeight = i.darHeight = h;
+        i.maxEncodeWidth = w;
+        i.maxEncodeHeight = h;
+        i.frameRateNum = 60;
+        i.frameRateDen = 1;
+        i.enablePTD = 1;
+        i.encodeConfig = &c;
+        ok(f.nvEncInitializeEncoder(enc, &i), "nvEncInitializeEncoder");
+
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = w;
+        d.Height = h;
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (HRESULT e = disp->CreateTexture2D(&d, nullptr, &textura); FAILED(e)) morir("CreateTexture2D", e);
+        NV_ENC_REGISTER_RESOURCE g = {NV_ENC_REGISTER_RESOURCE_VER};
+        g.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX;
+        g.width = w;
+        g.height = h;
+        g.resourceToRegister = textura.p;
+        g.bufferFormat = NV_ENC_BUFFER_FORMAT_ARGB;
+        g.bufferUsage = NV_ENC_INPUT_IMAGE;
+        ok(f.nvEncRegisterResource(enc, &g), "nvEncRegisterResource");
+        registrada = g.registeredResource;
+        NV_ENC_CREATE_BITSTREAM_BUFFER b = {NV_ENC_CREATE_BITSTREAM_BUFFER_VER};
+        ok(f.nvEncCreateBitstreamBuffer(enc, &b), "nvEncCreateBitstreamBuffer");
+        flujo = b.bitstreamBuffer;
+        cabecera();
+    }
+
+    void cabecera() {
+        uint8_t b[1024];
+        uint32_t n = 0;
+        NV_ENC_SEQUENCE_PARAM_PAYLOAD q = {NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER};
+        q.inBufferSize = sizeof b;
+        q.spsppsBuffer = b;
+        q.outSPSPPSPayloadSize = &n;
+        ok(f.nvEncGetSequenceParams(enc, &q), "nvEncGetSequenceParams");
+        std::vector<uint8_t> sps, pps;
+        porNal(b, n, [&](const uint8_t* p, size_t k) {
+            if ((p[0] & 31) == 7) sps.assign(p, p + k);
+            if ((p[0] & 31) == 8) pps.assign(p, p + k);
+        });
+        if (sps.size() < 4 || pps.empty()) morir("cabecera H.264 incompleta");
+        std::vector<uint8_t> a = {1, sps[1], sps[2], sps[3], 0xFF, 0xE1, uint8_t(sps.size() >> 8), uint8_t(sps.size())};
+        a.insert(a.end(), sps.begin(), sps.end());
+        a.insert(a.end(), {1, uint8_t(pps.size() >> 8), uint8_t(pps.size())});
+        a.insert(a.end(), pps.begin(), pps.end());
+        mandar(1, a);
+    }
+
+    void comprimir(int64_t hora, bool clave) {
+        NV_ENC_MAP_INPUT_RESOURCE m = {NV_ENC_MAP_INPUT_RESOURCE_VER};
+        m.registeredResource = registrada;
+        ok(f.nvEncMapInputResource(enc, &m), "nvEncMapInputResource");
+        NV_ENC_PIC_PARAMS p = {NV_ENC_PIC_PARAMS_VER};
+        p.inputBuffer = m.mappedResource;
+        p.bufferFmt = m.mappedBufferFmt;
+        p.inputWidth = ancho;
+        p.inputHeight = alto;
+        p.outputBitstream = flujo;
+        p.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+        p.inputTimeStamp = p.frameIdx = cuadros++;
+        if (clave) p.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR;
+        ok(f.nvEncEncodePicture(enc, &p), "nvEncEncodePicture");
+        NV_ENC_LOCK_BITSTREAM l = {NV_ENC_LOCK_BITSTREAM_VER};
+        l.outputBitstream = flujo;
+        ok(f.nvEncLockBitstream(enc, &l), "nvEncLockBitstream");
+        static std::vector<uint8_t> a;
+        a.assign(1, l.pictureType == NV_ENC_PIC_TYPE_IDR);
+        for (int i = 7; i >= 0; i--) a.push_back(uint8_t(hora >> (8 * i)));
+        porNal((const uint8_t*)l.bitstreamBufferPtr, l.bitstreamSizeInBytes, [&](const uint8_t* d, size_t n) {
+            uint8_t t = d[0] & 31;
+            if (t == 7 || t == 8 || t == 9) return;  // la cabecera ya se mando
+            a.insert(a.end(), {uint8_t(n >> 24), uint8_t(n >> 16), uint8_t(n >> 8), uint8_t(n)});
+            a.insert(a.end(), d, d + n);
+        });
+        f.nvEncUnlockBitstream(enc, flujo);
+        f.nvEncUnmapInputResource(enc, m.mappedResource);
+        mandar(2, a);
+    }
+};
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 4) morir("faltan argumentos");
+    _setmode(_fileno(stdout), _O_BINARY);
+    unsigned mbps = _wtoi(argv[2]), cq = _wtoi(argv[3]);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    cupos = CreateSemaphoreW(nullptr, 0, 1000, nullptr);
+    CreateThread(nullptr, 0, leerOrdenes, nullptr, 0, nullptr);
+
+    static Captura cap;
+    static Codificador cod;
+    cap.abrir(argv[1]);
+    fprintf(stderr, "capturando %ux%u\n", cap.ancho, cap.alto);
+    fflush(stderr);
+    if (mbps) cod.abrir(cap.disp, cap.ancho, cap.alto, mbps, cq);
+
+    bool primero = true, hayImagen = false;
+    int repasos = 0;
+    int64_t hora = 0;
+    for (;;) {
+        WaitForSingleObject(cupos, INFINITE);  // hay lugar para un cuadro mas
+        for (bool listo = false; !listo;) {
+            DXGI_OUTDUPL_FRAME_INFO info = {};
+            Com<IDXGIResource> rec;
+            // Con la imagen quieta se repasa dos veces, para afinar lo que quedo muy comprimido al moverse.
+            HRESULT r = cap.dup->AcquireNextFrame(hayImagen && repasos < 2 ? 60 : 250, &info, &rec);
+            if (r == DXGI_ERROR_WAIT_TIMEOUT) {
+                if (hayImagen && (pedirClave || repasos < 2)) {
+                    repasos++;
+                    hora = 0;  // no es una imagen nueva: no cuenta para medir
+                    listo = true;
+                }
+                continue;
+            }
+            if (r == DXGI_ERROR_ACCESS_LOST || r == DXGI_ERROR_INVALID_CALL) {
+                cap.dup.soltar();
+                if (!cap.duplicar()) morir("cambio la pantalla", r);
+                continue;
+            }
+            if (FAILED(r)) morir("AcquireNextFrame", r);
+            if (info.LastPresentTime.QuadPart || !hayImagen) {  // si es 0, solo se movio el cursor
+                if (cod.enc) {
+                    Com<ID3D11Texture2D> t;
+                    rec->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t);
+                    cap.ctx->CopyResource(cod.textura, t);
+                }
+                hora = info.LastPresentTime.QuadPart;
+                hayImagen = listo = true;
+                repasos = 0;
+            }
+            cap.dup->ReleaseFrame();
+        }
+        if (cod.enc) {
+            cod.comprimir(hora, pedirClave.exchange(false) || primero);
+        } else {
+            std::vector<uint8_t> a(1, primero);
+            for (int i = 7; i >= 0; i--) a.push_back(uint8_t(hora >> (8 * i)));
+            mandar(2, a);
+        }
+        primero = false;
+    }
+}

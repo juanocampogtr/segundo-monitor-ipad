@@ -90,11 +90,15 @@ def correr(ffmpeg, avisar=lambda t: None):
             animacion = _lanzar_animacion(m)
             time.sleep(2)
             for nombre, args in captura.opciones(m, 40, 60, True):
-                llegadas, pesos, ini = [], [], time.monotonic()
+                llegadas, pesos, esperas, ini = [], [], [], time.monotonic()
                 try:
-                    with captura.Captura(ffmpeg, args, log) as c:
-                        for tipo, _, datos in c:
+                    with captura.abrir(ffmpeg, nombre, args, log) as c:
+                        for tipo, _, datos, hora in c:
+                            if c.orden and tipo == "cuadro":
+                                c.orden(b"+")
                             if tipo == "cuadro":
+                                if hora:
+                                    esperas.append((time.perf_counter() - hora) * 1000)
                                 llegadas.append(time.perf_counter())
                                 pesos.append(len(datos))
                                 if len(llegadas) == 1:
@@ -107,7 +111,8 @@ def correr(ffmpeg, avisar=lambda t: None):
                         continue
                     anotar(f"  {nombre}: {1000 * len(saltos) / sum(saltos):.0f} fps, entre cuadros {saltos[len(saltos) // 2]:.1f} ms "
                            f"(los peores {saltos[int(len(saltos) * .95)]:.1f}), {sum(pesos) // len(pesos) // 1000} KB por cuadro, "
-                           f"arranca en {arranque:.1f} s")
+                           f"arranca en {arranque:.1f} s"
+                           + (f"; de Windows a comprimido: {sorted(esperas)[len(esperas) // 2]:.1f} ms" if esperas else ""))
                 except captura.ErrorCaptura:
                     motivo = next((u for u in c.ultimas if "rror" in u or "nvalid" in u or "upport" in u), "")
                     anotar(f"  {nombre}: no disponible. {motivo[:160]}")

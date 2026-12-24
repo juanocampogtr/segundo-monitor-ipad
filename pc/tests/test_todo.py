@@ -234,12 +234,12 @@ def test_opciones_segun_gpu():
 @necesita_ffmpeg
 def test_nivel_corregido_en_la_cabecera():
     base = dict(nombre="x", x=0, y=0, ancho=2160, alto=1620, salida=1, adaptador=0, fabricante=captura.NVIDIA)
-    args = captura.opciones(base, 40, 60)[0][1]
+    args = dict(captura.opciones(base, 40, 60))["NVIDIA al instante"]
     filtro = args[args.index("-bsf:v"):][:2]
     fuente = ["-f", "lavfi", "-i", "testsrc2=size=640x480:rate=240", "-c:v", "libx264", "-preset", "ultrafast",
               "-tune", "zerolatency", "-level", "6.0", *filtro]
     with captura.Captura("ffmpeg", fuente) as c:
-        tipo, _, avcc = next(iter(c))
+        tipo, _, avcc, _ = next(iter(c))
     assert tipo == "config" and avcc[3] == 52 and avcc[8 + 3] == 52
 
 
@@ -295,3 +295,31 @@ def test_retraso_se_empareja_bien():
     cambios = [(1.0, 1), (1.25, 0), (1.5, 1), (1.75, 0)]
     llegadas = [(1.03, 1), (1.3, 0), (1.76, 0)]
     assert [round(x) for x in emparejar(cambios, llegadas)] == [30, 50, 10]
+
+
+def test_captura_propia_va_primero_solo_con_cursor_aparte(monkeypatch, tmp_path):
+    base = dict(nombre="x", x=0, y=0, ancho=2160, alto=1620, hz=120, salida=1, adaptador=0, fabricante=captura.NVIDIA)
+    (tmp_path / "captura.exe").write_bytes(b"")
+    monkeypatch.setattr(captura, "ruta_propia", lambda: tmp_path / "captura.exe")
+    con = captura.opciones(base, 20, 60, True)
+    assert [o[0] for o in con[:3]] == [captura.PROPIA, "NVIDIA al instante", "NVIDIA directo"] and con[0][1] == ["x", "45", "27"]
+    assert captura.PROPIA not in dict(captura.opciones(base, 20, 60, False))
+    assert "draw_mouse=0" in " ".join(con[1][1]) and "draw_mouse=1" in " ".join(captura.opciones(base, 20, 60)[0][1])
+
+
+def test_captura_propia_lee_y_da_cupo(monkeypatch, tmp_path):
+    falso = tmp_path / "captura.exe"
+    falso.write_text("#!/usr/bin/env python3\nimport sys,struct\no=sys.stdout.buffer\n"
+                     "o.write(struct.pack('>BI',1,3)+b'abc');o.flush()\n"
+                     "n=0\nwhile True:\n b=sys.stdin.buffer.raw.read(1)\n if not b: break\n"
+                     " d=struct.pack('>Bq',b==b'K' or n==0,20000000)+bytes([n]);n+=1\n o.write(struct.pack('>BI',2,len(d))+d);o.flush()\n")
+    falso.chmod(0o755)
+    monkeypatch.setattr(captura, "ruta_propia", lambda: falso)
+    if pantallas.WINDOWS:
+        pytest.skip("el imitador es un guion de Unix")
+    with captura.CapturaPropia([], cupos=2) as c:
+        it = iter(c)
+        assert next(it) == ("config", True, b"abc", 0)
+        assert next(it) == ("cuadro", True, b"\0", 2.0) and next(it) == ("cuadro", False, b"\1", 2.0)
+        c.orden(b"K")
+        assert next(it) == ("cuadro", True, b"\2", 2.0)

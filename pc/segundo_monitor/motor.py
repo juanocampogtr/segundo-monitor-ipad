@@ -203,13 +203,13 @@ class Motor:
                 return
             log.info("captura: probando %s", nombre)
             enviados, inicio = 0, time.monotonic()
-            with captura.Captura(self.ffmpeg, args, log) as cap:
+            with captura.abrir(self.ffmpeg, nombre, args, log) as cap:
                 self.cap = cap
                 # Un metodo que no entrega nada en 8 s se descarta.
                 guardia = threading.Timer(8, self._cortar_captura)
                 guardia.start()
                 try:
-                    for tipo, es_clave, datos in cap:
+                    for tipo, es_clave, datos, hora in cap:
                         if tipo == "config":
                             s.enviar(P.empacar(P.CONFIG, datos))
                             continue
@@ -218,7 +218,7 @@ class Motor:
                             self.preferida[clave] = nombre
                             self.stats["metodo"] = nombre
                             self._estado("conectado", f"{monitor['ancho']} × {monitor['alto']}" + (f" a {monitor['hz']} Hz" if monitor.get("hz") else ""))
-                        s.cuadro(es_clave, datos)
+                        s.cuadro(es_clave, datos, hora)
                         enviados += 1
                 except captura.ErrorCaptura as e:
                     ultimo = str(e)
@@ -244,7 +244,7 @@ class _Sesion:
         self.escribir = threading.Lock()
         self.reloj = retraso.Reloj()
         self.luces = collections.deque(maxlen=2000)
-        self.pasos = collections.deque(maxlen=600)  # ms de cable, descompresion y espera de pantalla
+        self.pasos = collections.deque(maxlen=600)  # ms de captura y compresion, cable, descompresion y espera de pantalla
         self.fin = threading.Event()
         self.cupo = threading.Semaphore(EN_VUELO)
         self.salidas = collections.OrderedDict()
@@ -291,10 +291,12 @@ class _Sesion:
                 del self.enviados[viejo]
         if t is None or not self.reloj.listo:
             return
+        hora, t = t
         llegada = self.reloj.a_pc(recibido)
-        self.pasos.append(((llegada - t) * 1000, (listo - recibido) * 1000, (visto - listo) * 1000))
+        captura_ms = (t - hora) * 1000 if hora else None  # solo la captura propia sabe cuando dibujo Windows
+        self.pasos.append((captura_ms, (llegada - t) * 1000, (listo - recibido) * 1000, (visto - listo) * 1000))
         if len(self.pasos) % 30 == 0:
-            self.m.stats["vista"] = round(statistics.median(sum(p) for p in list(self.pasos)[-60:]))
+            self.m.stats["vista"] = round(statistics.median(sum(x or 0 for x in p) for p in list(self.pasos)[-60:]))
 
     def enviar(self, datos):
         try:
@@ -304,7 +306,7 @@ class _Sesion:
             self.fin.set()
             raise
 
-    def cuadro(self, clave, datos):
+    def cuadro(self, clave, datos, hora=0):
         if not self.cupo.acquire(timeout=5) or self.fin.is_set():
             self.fin.set()
             raise P.Cerrado("el iPad dejo de responder")
@@ -312,7 +314,7 @@ class _Sesion:
         with self.candado:
             self.salidas[self.numero] = time.perf_counter()
             if "tiempos" in self.capacidades:
-                self.enviados[self.numero] = time.perf_counter()
+                self.enviados[self.numero] = (hora, time.perf_counter())
         self.enviar(P.empacar(P.CUADRO, self.numero.to_bytes(4, "big") + bytes([clave]) + datos))
         self.b_stats += len(datos)
 
@@ -334,7 +336,11 @@ class _Sesion:
                     claro, hora = struct.unpack(">Bd", datos)
                     self.luces.append((hora, claro))
                 elif tipo == P.PEDIR_CLAVE:
-                    self.m._cortar_captura()
+                    c = self.m.cap
+                    if c and c.orden:
+                        c.orden(b"K")
+                    else:
+                        self.m._cortar_captura()
         except Exception as e:
             log.info("el iPad se desconecto: %r", e)
         finally:
@@ -349,6 +355,9 @@ class _Sesion:
         if t is None:
             return
         self.cupo.release()
+        c = self.m.cap
+        if c and c.orden:
+            c.orden(b"+")
         ahora = time.monotonic()
         if ahora - self.ultimo > 0.25:  # la imagen estuvo quieta: ese rato no cuenta para los fps
             self.t_stats, self.n_stats, self.b_stats, self.ms = ahora, 0, 0, []

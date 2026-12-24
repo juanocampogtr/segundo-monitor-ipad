@@ -109,5 +109,8 @@ def medir(sesion, monitor, comando, veces=60):
 def resumen_pasos(pasos):
     if not pasos:
         return ""
-    c, k, v = (statistics.median(x) for x in zip(*pasos))
-    return f"  De eso: cable {c:.1f} ms, descomprimir {k:.1f} ms, esperar la pantalla del iPad {v:.1f} ms. El resto es Windows, captura y compresión."
+    q, c, k, v = ([x for x in col if x is not None] for col in zip(*pasos))
+    m = statistics.median
+    antes = f"captura y compresión {m(q):.1f} ms, " if q else ""
+    return (f"  De eso: {antes}cable {m(c):.1f} ms, descomprimir {m(k):.1f} ms, esperar la pantalla del iPad {m(v):.1f} ms. "
+            f"El resto es Windows{'' if q else ', captura y compresión'}.")

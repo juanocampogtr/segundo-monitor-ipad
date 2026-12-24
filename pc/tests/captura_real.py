@@ -25,14 +25,36 @@ assert ctypes.sizeof(entrada.POINTER_INFO) == 96 and ctypes.sizeof(entrada.POINT
 for nombre, args in captura.opciones(m, 20, 30):
     ini, n = time.time(), 0
     try:
-        with captura.Captura("ffmpeg", args) as c:
-            for tipo, clave, datos in c:
+        with captura.abrir("ffmpeg", nombre, args) as c:
+            for tipo, clave, datos, _ in c:
                 n += tipo == "cuadro"
                 if n == 30:
                     break
         print(f"OK     {nombre}: 30 cuadros en {time.time() - ini:.1f} s")
     except captura.ErrorCaptura:
         print(f"no va  {nombre}: {list(c.ultimas)[-2:]}")
+
+# La captura propia, sin comprimir porque aqui no hay NVIDIA: debe despertar con cada imagen nueva.
+import subprocess
+animacion = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parents[1] / "main.py"), f"--animar={m['x']},{m['y']},600,500"])
+time.sleep(3)
+try:
+    with captura.CapturaPropia([m["nombre"], "0", "0"]) as c:
+        freno = __import__("threading").Timer(15, c.p.kill)
+        freno.start()
+        edades, t0 = [], time.perf_counter()
+        for tipo, clave, datos, hora in c:
+            if hora:
+                edades.append((time.perf_counter() - hora) * 1000)
+            c.orden(b"+")
+            if len(edades) >= 60:
+                break
+        freno.cancel()
+    print(f"OK     captura propia: 60 cuadros en {time.perf_counter() - t0:.1f} s; de Windows al programa {sorted(edades)[30]:.2f} ms")
+    propia_ok = True
+except captura.ErrorCaptura:
+    print("no va  captura propia:", list(c.ultimas))
+animacion.kill()
 
 for clase, tipo in ((entrada.PT_TOUCH, P.DEDO), (entrada.PT_PEN, P.LAPIZ)):
     e = entrada.Entrada(m, "tactil")

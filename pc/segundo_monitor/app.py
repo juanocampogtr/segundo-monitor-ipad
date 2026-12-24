@@ -134,9 +134,8 @@ def ventana(aj):
     ttk.Button(botones, text="Preparar monitor virtual", command=preparar).pack(side="left", padx=(0, px(8)))
     ttk.Button(botones, text="Abrir registro", command=abrir_registro).pack(side="left")
 
-    def diagnosticar():
+    def diagnosticar(conectado=False):
         import threading
-        conectado = estado[0] == "conectado"
         v = tk.Toplevel(raiz)
         v.title("Retraso" if conectado else "Diagnóstico")
         texto = tk.Text(v, width=84, height=18, font=("Segoe UI", 10), wrap="word", padx=px(14), pady=px(12), relief="flat")
@@ -144,7 +143,7 @@ def ventana(aj):
         copiar = ttk.Button(v, text="Copiar", state="disabled",
                             command=lambda: (raiz.clipboard_clear(), raiz.clipboard_append(texto.get("1.0", "end"))))
         copiar.pack(anchor="e", padx=px(14), pady=px(12))
-        bdiag["state"] = "disabled"
+        bdiag["state"] = bmed["state"] = "disabled"
         lineas = queue.SimpleQueue()
 
         def trabajo():
@@ -171,7 +170,7 @@ def ventana(aj):
                     if not conectado:
                         motor = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
                         motor.iniciar()
-                    bdiag["state"] = "normal"
+                    bdiag["state"] = bmed["state"] = "normal"
                     if v.winfo_exists():
                         copiar["state"] = "normal"
                     return
@@ -184,6 +183,8 @@ def ventana(aj):
 
     bdiag = ttk.Button(botones, text="Diagnóstico", command=diagnosticar)
     bdiag.pack(side="left", padx=(0, px(8)), before=botones.winfo_children()[1])
+    bmed = ttk.Button(botones, text="Medir retraso", command=lambda: diagnosticar(True))
+    bmed.pack(side="left", padx=(0, px(8)), before=bdiag)
     refrescar_monitores()
     estado = ["", ""]
 
@@ -191,8 +192,6 @@ def ventana(aj):
         while not cola.empty():
             estado[:] = cola.get()
             t, d = TEXTOS.get(estado[0], (estado[0], ""))
-            if bdiag["state"] != "disabled" or estado[0] == "conectado":
-                bdiag["text"] = "Medir retraso" if estado[0] == "conectado" else "Diagnóstico"
             titulo["text"], detalle["text"] = t, d or estado[1]
         if estado[0] == "conectado":
             s = motor.stats

@@ -10,3 +10,4 @@ instalador/entorno/
 *.p12
 credentials.json
 *.mobileprovision
+pc/captura.exe
