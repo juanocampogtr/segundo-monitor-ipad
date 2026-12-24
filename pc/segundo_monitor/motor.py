@@ -15,9 +15,11 @@ CALIDADES = {"Fluida": 20, "Equilibrada": 40, "Máxima": 80}
 PANTALLA_CAMBIO = "887a0026"  # DXGI_ERROR_ACCESS_LOST
 EN_VUELO = 3  # cuadros enviados sin confirmar; limita el retraso acumulado
 # Como muestra el iPad la imagen. Medido en un iPad 9 con la imagen en movimiento: con CADisplayLink (tipo 0) esperaba
-# 43 ms, porque se formaba una cola de dos refrescos; con CAMetalDisplayLink (tipo 1) siempre sale en el siguiente, y
-# alcanza con 1 ms de margen. Girar la capa o UIUpdateLink no mejoran mas.
-MODO = dict(tipo=1, margen=2, lienzos=3, banderas=0)
+# 43 ms, porque se formaba una cola de dos refrescos; con CAMetalDisplayLink (tipo 1) siempre sale en el siguiente.
+# Girar la capa o UIUpdateLink no mejoran mas. Con 2 ms de margen se perdia algun cuadro suelto cuando la grafica del
+# iPad venia de estar quieta: la app 1.2.1 lo repone y ajusta el margen; a la 1.2.0 se le da uno fijo.
+MODO = dict(tipo=1, margen=3, lienzos=3, banderas=0)
+MODO_SIN_REPONER = dict(tipo=1, margen=4, lienzos=3, banderas=P.FIJO)
 IMPULSO = 3000  # ms a plena velocidad de la tarjeta tras cada cambio
 
 
@@ -158,6 +160,7 @@ class Motor:
             if "tiempos" in s.capacidades:
                 threading.Thread(target=s._sincronizar, daemon=True).start()
             if "modos" in s.capacidades:
+                self.modo = dict(MODO if "repone" in s.capacidades else MODO_SIN_REPONER)
                 s.enviar(P.empacar_modo(**self.modo))
             while not s.fin.is_set() and not self.parar_ev.is_set():
                 self.reiniciar_ev.clear()
@@ -204,7 +207,7 @@ class Motor:
             ops = captura.opciones_prueba(monitor["ancho"], monitor["alto"], min(mbps, 20), 30,
                                           self.prueba if isinstance(self.prueba, str) else None)
         else:
-            ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte, self.aj.get("extras") or [f"impulso={IMPULSO}"])
+            ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte, self.aj.get("extras") or [f"impulso={IMPULSO if self.aj.get('hz120', True) else 0}"])
         clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("hz"), monitor.get("adaptador"), s.cursor_aparte)
         ops = sorted(ops, key=lambda o: o[0] != self.preferida.get(clave))
         ultimo, reintentos = "", 0

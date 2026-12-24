@@ -146,7 +146,7 @@ def ventana(aj):
     fila(4, "Dedo", dedo, list(DEDOS))
     ttk.Checkbutton(marco, text="Apagar el monitor virtual cuando el iPad no esté", variable=apagar,
                     command=cambio).grid(row=5, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
-    ttk.Checkbutton(marco, text="120 Hz: menos retraso, un poco más de trabajo para la gráfica", variable=hz120,
+    ttk.Checkbutton(marco, text="Menos retraso: 120 Hz y la gráfica a toda velocidad", variable=hz120,
                     command=cambio).grid(row=6, column=0, columnspan=2, sticky="w", pady=(px(4), px(16)))
 
     def preparar():

@@ -381,13 +381,18 @@ final class Pintor: NSObject {
         let gpu = Hora()
         let alAparecer: (Double) -> Void = { [weak self] hora in
             guard let self else { return }
-            let vista = hora > 0 ? hora : meta
-            if modo.tipo != .alLlegar, !modo.fijo, !modo.azar { self.ajustar(vista, meta, periodo) }
-            if nuevo { self.alMostrar?(c, vista) }
+            #if targetEnvironment(simulator)
+            let vista = meta
+            #else
+            let vista = hora
+            #endif
             if modo.detalle {
                 self.alDetallar?(Detalle(numero: nuevo ? c.numero : 0, dibujado: dibujado, gpu: gpu.valor,
                                          limite: limite, meta: meta, visto: hora))
             }
+            guard vista > 0 else { return self.reponer(c, nuevo, periodo) }
+            if modo.tipo != .alLlegar, !modo.fijo, !modo.azar { self.ajustar(vista, meta, periodo) }
+            if nuevo { self.alMostrar?(c, vista) }
             if let luz {
                 var cambio = false
                 self.conCandado {
@@ -422,6 +427,17 @@ final class Pintor: NSObject {
 
     private final class Hora { var valor = 0.0 }
 
+    /// El sistema descartó el dibujo porque la gráfica terminó tarde: se repite en el siguiente refresco, con más margen.
+    private func reponer(_ c: Cuadro, _ nuevo: Bool, _ periodo: Double) {
+        conCandado {
+            if !modo.fijo, !modo.azar { margen = min(periodo * 0.85, margen + 0.0005) }
+            calma = 0
+            guard cuadro != nil else { return }
+            hayCambio = true
+            if nuevo, cuadro?.numero == c.numero { hayCuadro = true }
+        }
+    }
+
     /// Busca el margen más corto con el que la imagen todavía alcanza a salir en su refresco. Algunas formas de
     /// presentar siempre añaden refrescos: se compara contra lo que esta forma logra habitualmente, no contra cero.
     private func ajustar(_ vista: Double, _ meta: Double, _ periodo: Double) {
@@ -436,7 +452,7 @@ final class Pintor: NSObject {
         } else {
             calma += 1
             if calma >= 20 {
-                margen = max(0.002, margen - 0.0005)
+                margen = max(0.0025, margen - 0.0005)
                 calma = 0
             }
         }

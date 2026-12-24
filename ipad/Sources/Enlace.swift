@@ -175,7 +175,7 @@ final class Enlace {
         switch Protocolo.DelPC(rawValue: tipo) {
         case .hola:
             let saludo: [String: Any] = ["version": Protocolo.version, "ancho": tamano.ancho, "alto": tamano.alto,
-                                         "capacidades": ["cursor", "tiempos", "modos"]]
+                                         "capacidades": ["cursor", "tiempos", "modos", "repone"]]
             if let json = try? JSONSerialization.data(withJSONObject: saludo) {
                 mandar(Protocolo.empacar(.hola, json))
             }

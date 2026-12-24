@@ -250,7 +250,7 @@ class IPadNuevo(IPad):
         self.cursores, self.formas, self.modos, luz = [], [], [], 0
         ahora = lambda: time.perf_counter() + 1000
         P.leer(s)
-        s.sendall(P.empacar_json(P.HOLA_IPAD, {"version": 1, "ancho": 640, "alto": 480, "capacidades": ["cursor", "tiempos", "modos"]}))
+        s.sendall(P.empacar_json(P.HOLA_IPAD, {"version": 1, "ancho": 640, "alto": 480, "capacidades": ["cursor", "tiempos", "modos", "repone"]}))
         while True:
             t, d = P.leer(s)
             if t == P.CUADRO:
@@ -294,7 +294,7 @@ def test_experimentos(caplog):
     m.al_conectar = listos.append
     m.iniciar()
     assert hasta(lambda: listos)
-    assert listos == [m.sesion] and ip.modos == [(1, 2.0, 3, 0)]
+    assert listos == [m.sesion] and ip.modos == [(1, 3.0, 3, 0)]
 
     class Nada:
         poll = lambda s: None
@@ -303,7 +303,7 @@ def test_experimentos(caplog):
     with caplog.at_level(logging.INFO):
         retraso.experimentar(m, [], lambda mon: Nada(), [dict(tipo=1, azar=1, girada=1, segundos=1)], logging.getLogger("x"))
     assert hasta(lambda: len(ip.modos) == 3)
-    assert ip.modos[1:] == [(1, 2.0, 3, P.DETALLAR | P.GIRADA | P.AZAR), (1, 2.0, 3, 0)]
+    assert ip.modos[1:] == [(1, 3.0, 3, P.DETALLAR | P.GIRADA | P.AZAR), (1, 3.0, 3, 0)]
     r = json.loads(next(x for x in caplog.messages if x.startswith("experimento {")).split(" ", 1)[1])
     assert r["cuadros"] > 10 and 14 <= sum(x or 0 for x in r["pasos"]) <= 40, r
     assert hasta(lambda: len(listos) == 1 and m.stats["fps"] > 10)
