@@ -12,6 +12,7 @@ from . import __version__, captura, cursor, entrada, pantallas, protocolo as P, 
 
 log = logging.getLogger("segundo_monitor")
 CALIDADES = {"Fluida": 20, "Equilibrada": 40, "Máxima": 80}
+PANTALLA_CAMBIO = "887a0026"  # DXGI_ERROR_ACCESS_LOST
 EN_VUELO = 3  # cuadros enviados sin confirmar; limita el retraso acumulado
 
 
@@ -196,9 +197,11 @@ class Motor:
         else:
             ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte)
         clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("hz"), monitor.get("adaptador"))
-        ops.sort(key=lambda o: o[0] != self.preferida.get(clave))
-        ultimo = ""
-        for nombre, args in ops:
+        ops = sorted(ops, key=lambda o: o[0] != self.preferida.get(clave))
+        ultimo, reintentos = "", 0
+        ops = collections.deque(ops)
+        while ops:
+            nombre, args = ops.popleft()
             if s.fin.is_set() or self.parar_ev.is_set() or self.reiniciar_ev.is_set():
                 return
             log.info("captura: probando %s", nombre)
@@ -231,6 +234,12 @@ class Motor:
                 if time.monotonic() - inicio < 2:
                     s.fin.wait(1)
                 return
+            if reintentos < 4 and any(PANTALLA_CAMBIO in u for u in cap.ultimas):
+                # Al encender un monitor, Windows invalida la captura mientras acomoda las pantallas.
+                # No es culpa del metodo: se repite el mismo en vez de caer a uno peor.
+                reintentos += 1
+                ops.appendleft((nombre, args))
+                s.fin.wait(0.4)
         if not (s.fin.is_set() or self.parar_ev.is_set() or self.reiniciar_ev.is_set()):
             self.preferida.pop(clave, None)
             raise captura.ErrorCaptura(f"No se pudo capturar el monitor ({ultimo})")

@@ -323,3 +323,24 @@ def test_captura_propia_lee_y_da_cupo(monkeypatch, tmp_path):
         assert next(it) == ("cuadro", True, b"\0", 2.0) and next(it) == ("cuadro", False, b"\1", 2.0)
         c.orden(b"K")
         assert next(it) == ("cuadro", True, b"\2", 2.0)
+
+
+@necesita_ffmpeg
+def test_reintenta_si_windows_esta_acomodando_las_pantallas(monkeypatch):
+    lanzados, buenas = [], captura.opciones_prueba(640, 480, 5, 30)[0][1]
+    original = captura.abrir
+
+    def abrir(ffmpeg, nombre, args, registro=None):
+        lanzados.append(nombre)
+        c = original(ffmpeg, nombre, args if len(lanzados) > 2 else ["-i", "no-existe-887a0026"], registro)
+        return c
+
+    monkeypatch.setattr(captura, "abrir", abrir)
+    monkeypatch.setattr(captura, "opciones_prueba", lambda *a, **k: [("rapido", buenas), ("lento", buenas)])
+    ip = IPad()
+    ip.start()
+    m = Motor({}, tcp=("127.0.0.1", ip.puerto), prueba=True, sistema=Falso())
+    m.iniciar()
+    assert hasta(lambda: len(ip.cuadros) > 5)
+    assert lanzados == ["rapido"] * 3 and m.stats["metodo"] == "rapido"
+    m.detener()
