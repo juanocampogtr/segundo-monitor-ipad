@@ -129,7 +129,7 @@ def resumen_pasos(pasos):
 
 def experimentar(motor, comando, lanzar_animacion, lista, registro):
     """Prueba en el iPad real varias formas de mostrar la imagen y anota lo medido en el registro."""
-    animacion = None
+    animacion = rafagas = None
     try:
         for n, e in enumerate(lista):
             s = motor.sesion
@@ -140,12 +140,16 @@ def experimentar(motor, comando, lanzar_animacion, lista, registro):
             if antes != (motor.aj["extras"], motor.aj["hz"]):
                 motor.aplicar_ajustes()
                 s.fin.wait(4)
-            banderas = P.DETALLAR * bool(e.get("detalle", 1)) | P.GIRADA * bool(e.get("girada")) | P.AZAR * bool(e.get("azar")) | P.FIJO * bool(e.get("fijo"))
+            banderas = motor.modo["banderas"] & P.FIJO | P.DETALLAR * bool(e.get("detalle", 1)) | P.GIRADA * bool(e.get("girada")) | P.AZAR * bool(e.get("azar")) | P.FIJO * bool(e.get("fijo"))
             s.enviar(P.empacar_modo(e.get("tipo", motor.modo["tipo"]), e.get("margen", motor.modo["margen"]), e.get("lienzos", 3), banderas))
             r = dict(n=n, **e)
             if e.get("segundos"):
+                if animacion and rafagas != e.get("rafagas"):
+                    animacion.kill()
+                    animacion = None
                 if not animacion or animacion.poll() is not None:
-                    animacion = lanzar_animacion(motor.monitor)
+                    rafagas = e.get("rafagas")
+                    animacion = lanzar_animacion(motor.monitor, rafagas)
                     s.fin.wait(2.5)
                 s.fin.wait(1)
                 s.pasos.clear()
@@ -166,8 +170,9 @@ def experimentar(motor, comando, lanzar_animacion, lista, registro):
             r["hz_real"] = (motor.monitor or {}).get("hz")
             r["pasos"] = [m if m is None else round(m, 1) for m in medianas(pasos)] if pasos else []
             r["cuadros"] = len(pasos)
-            # margen, grafica, visto y previsto respecto al limite, en decimas de ms
-            r["detalle"] = [[round((x - y) * 1e4) for x, y in ((li, di), (gp, di), (vi, li), (me, li))]
+            # margen, grafica, visto y previsto respecto al limite, y limite desde el primero, en decimas de ms
+            cero = detalles[0][3] if detalles else 0
+            r["detalle"] = [[round((x - y) * 1e4) for x, y in ((li, di), (gp, di), (vi, li), (me, li), (li, cero))]
                             for _, di, gp, li, me, vi in detalles[-e.get("muestras", 150):]]
             registro.info("experimento %s", json.dumps(r, ensure_ascii=False, separators=(",", ":")))
     finally:

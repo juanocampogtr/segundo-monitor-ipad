@@ -25,7 +25,7 @@ def _cable():
     return "BIEN: iPad detectado por cable. La app del iPad aún no está abierta o instalada."
 
 
-def animar(x, y, ancho, alto):
+def animar(x, y, ancho, alto, rafagas=0):
     """Ventana con movimiento continuo sobre el monitor, para medir en condiciones reales."""
     import tkinter as tk
     raiz = tk.Tk()
@@ -40,6 +40,8 @@ def animar(x, y, ancho, alto):
 
     def paso():
         t = time.perf_counter() - ini
+        if rafagas and t % 1 > 0.3:  # se mueve 0,3 s y descansa 0,7: para ver como arranca
+            return raiz.after(1, paso)
         for i, b in enumerate(barras):
             px = int((t * (500 + 250 * i)) % ancho)
             c.coords(b, px, 150 + i * 200, px + 160, 310 + i * 200)
@@ -55,10 +57,10 @@ def comando():
     return [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(pathlib.Path(sys.argv[0]).resolve())]
 
 
-def _lanzar_animacion(m):
+def _lanzar_animacion(m, rafagas=0):
     base = comando()
     zona = f"{m['x'] + 100},{m['y'] + 100},{min(1600, m['ancho'] - 200)},{min(900, m['alto'] - 200)}"
-    return subprocess.Popen([*base, f"--animar={zona}"])
+    return subprocess.Popen([*base, f"--animar={zona},{int(bool(rafagas))}"])
 
 
 def correr(ffmpeg, avisar=lambda t: None):

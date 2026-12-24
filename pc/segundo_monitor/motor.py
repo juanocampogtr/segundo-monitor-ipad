@@ -16,9 +16,9 @@ PANTALLA_CAMBIO = "887a0026"  # DXGI_ERROR_ACCESS_LOST
 EN_VUELO = 3  # cuadros enviados sin confirmar; limita el retraso acumulado
 # Como muestra el iPad la imagen. Medido en un iPad 9 con la imagen en movimiento: con CADisplayLink (tipo 0) esperaba
 # 43 ms, porque se formaba una cola de dos refrescos; con CAMetalDisplayLink (tipo 1) siempre sale en el siguiente.
-# Girar la capa o UIUpdateLink no mejoran mas. Con 2 ms de margen se perdia algun cuadro suelto cuando la grafica del
-# iPad venia de estar quieta: la app 1.2.1 lo repone y ajusta el margen; a la 1.2.0 se le da uno fijo.
-MODO = dict(tipo=1, margen=3, lienzos=3, banderas=0)
+# Girar la capa o UIUpdateLink no mejoran mas. El margen va fijo: al empezar un movimiento el iPad descarta uno o dos
+# cuadros aunque sobre tiempo, y si el margen se ajustara solo, iria subiendo sin motivo. La app 1.2.1 los repone.
+MODO = dict(tipo=1, margen=3, lienzos=3, banderas=P.FIJO)
 MODO_SIN_REPONER = dict(tipo=1, margen=4, lienzos=3, banderas=P.FIJO)
 IMPULSO = 3000  # ms a plena velocidad de la tarjeta tras cada cambio
 
