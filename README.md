@@ -12,25 +12,16 @@ La conexión viaja solo por el cable: la app del iPad no escucha en la red Wi-Fi
 3. Pulsa **Preparar monitor virtual**. Instala [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
    y le agrega la resolución del iPad (2160 × 1620).
 
-## Instalar en el iPad (una vez)
+## Instalar en el iPad
 
-1. En [App Store Connect → Apps](https://appstoreconnect.apple.com/apps) crea una app para iOS con el identificador
-   `com.juanocampo.segundomonitor`. Si no sale en la lista, regístralo primero en
-   [Identifiers](https://developer.apple.com/account/resources/identifiers/list).
-2. En **Usuarios y acceso → Integraciones → Claves de equipo**, crea una clave con acceso **Admin** y descarga el archivo `.p8`.
-3. En este repositorio, **Settings → Secrets and variables → Actions**, agrega estos secretos:
+La app se firma en tu propio PC y entra por el cable, sin App Store ni TestFlight. Necesitas una cuenta de Apple
+Developer, un certificado de distribución (`.p12`) y un perfil *ad hoc* para `com.juanocampo.segundomonitor` que incluya
+tu iPad. Déjalos en Descargas la primera vez: el instalador los guarda en una carpeta que solo abre tu usuario.
 
-   | Secreto | Qué es |
-   |---|---|
-   | `APPLE_API_KEY` | todo el contenido del archivo `.p8` |
-   | `APPLE_API_KEY_ID` | el ID de la clave |
-   | `APPLE_API_ISSUER_ID` | el Issuer ID, arriba de la lista de claves |
-   | `APPLE_TEAM_ID` | el Team ID, en [Membership](https://developer.apple.com/account#MembershipDetailsCard) |
+1. Descarga `InstalarEnIPad.zip` de [Releases](../../releases) y descomprímelo.
+2. Con el iPad conectado y desbloqueado, abre **Instalar en iPad.bat**.
 
-4. En **Actions → iPad → Run workflow**, ejecuta la compilación.
-5. En App Store Connect, abre la app, pestaña **TestFlight**, y crea un grupo interno contigo. Instálala desde la app TestFlight del iPad.
-
-Nunca subas el archivo `.p8` al repositorio. Las versiones de TestFlight caducan a los 90 días: basta con repetir el paso 4.
+Para actualizar, repite el paso 2: siempre baja la última versión. Nunca subas el certificado ni el perfil al repositorio.
 
 ## Usar
 
@@ -43,10 +34,27 @@ escala del monitor nuevo (175 % o 200 % se lee bien) y arrástralo a la posició
 | Dos dedos | desplazar y zoom | desplazar; toque corto = clic derecho |
 | Apple Pencil | lápiz con presión | lápiz con presión |
 
+## Retraso
+
+Medido en un iPad 9 (60 Hz) con una RTX 4060, desde que un programa dibuja en Windows hasta que se ve en el iPad:
+**unos 42 ms**. El botón **Medir retraso** lo mide en tu equipo y lo separa por pasos.
+
+| Paso | ms |
+|---|---|
+| Windows dibuja y entrega la imagen | 8 |
+| Comprimir en la tarjeta | 2 |
+| Cable | 1 |
+| Descomprimir en el iPad | 5 |
+| Esperar el refresco de la pantalla del iPad | 26 |
+
+Lo que queda es casi todo de la pantalla: iPadOS muestra cada imagen un refresco (17 ms) después de recibirla, y hay que
+esperar en promedio medio refresco más. El cursor viaja aparte del video y llega antes.
+
 ## Cómo está hecho
 
-- `pc/`: Python. ffmpeg captura el monitor y comprime en la GPU; `usbmux.py` habla con el servicio de Apple.
-- `ipad/`: Swift. Recibe H.264, lo decodifica por hardware y devuelve los toques.
-- `.github/workflows/`: compilan y prueban ambas partes. La del iPad corre en un simulador recibiendo video real.
+- `pc/`: Python. `captura/captura.cpp` toma cada imagen apenas Windows la presenta y la comprime en la tarjeta NVIDIA;
+  con otras tarjetas lo hace ffmpeg. `usbmux.py` habla con el servicio de Apple.
+- `ipad/`: Swift. Recibe H.264, lo decodifica por hardware, lo dibuja con Metal y devuelve los toques.
+- `.github/workflows/` y `codemagic.yaml`: compilan y prueban ambas partes. La del iPad corre en un simulador recibiendo video real.
 
 El programa de Windows incluye [FFmpeg](https://ffmpeg.org) (GPL).
