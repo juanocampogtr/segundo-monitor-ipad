@@ -108,7 +108,7 @@ def pasear():
         ci.cbSize = ctypes.sizeof(ci)
         print("GetCursorInfo:", cursor.u.GetCursorInfo(ctypes.byref(ci)), ci.flags, ci.hCursor, ci.pt.x, ci.pt.y,
               "raton presente:", ctypes.windll.user32.GetSystemMetrics(19))
-    ctypes.windll.user32.SetCursorPos(5 if m["x"] > 5 else m["x"] - 5, 5)
+    ctypes.windll.user32.SetCursorPos(400, 400)  # pantalla principal
     time.sleep(.3)
     raiz.after(0, raiz.quit)
 
