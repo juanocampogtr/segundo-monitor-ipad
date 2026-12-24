@@ -17,10 +17,19 @@ jobs:
         with: {python-version: "3.13"}
       - name: Descargar ffmpeg
         shell: bash
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: |
-          curl -fsSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip
-          7z e ff.zip -off "*/bin/ffmpeg.exe" "*/LICENSE.txt" -r -y > /dev/null
-          mv ff/ffmpeg.exe . && mv ff/LICENSE.txt LICENCIA-FFMPEG.txt
+          # Copia propia de la version ya probada: las descargas de ffmpeg cambian de direccion.
+          B=https://github.com/${{ github.repository }}/releases/download
+          if ! curl -fsSL -o ff.zip $B/herramientas/ffmpeg-win64.zip; then
+            curl -fsSL -o prog.zip $B/pc/SegundoMonitor-Windows.zip
+            7z e prog.zip -off "*/ffmpeg.exe" "*/LICENCIA-FFMPEG.txt" -r -y > /dev/null
+            (cd ff && 7z a -tzip ../ff.zip ffmpeg.exe LICENCIA-FFMPEG.txt > /dev/null)
+            cp ff.zip ffmpeg-win64.zip
+            gh release create herramientas ffmpeg-win64.zip --title "Herramientas de compilacion" --notes "FFmpeg (GPL) tal como lo publica BtbN/FFmpeg-Builds. Codigo fuente: https://github.com/BtbN/FFmpeg-Builds y https://ffmpeg.org"
+            rm -rf ff prog.zip ffmpeg-win64.zip
+          fi
+          7z e ff.zip -y > /dev/null
           ./ffmpeg.exe -version | head -1
           cygpath -w "$PWD" >> "$GITHUB_PATH"
       - run: pip install pytest pyinstaller
