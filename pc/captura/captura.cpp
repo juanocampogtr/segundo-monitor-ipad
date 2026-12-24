@@ -315,11 +315,12 @@ int wmain(int argc, wchar_t** argv) {
     fflush(stderr);
     if (mbps) cod.abrir(cap.disp, cap.ancho, cap.alto, mbps, cq);
 
-    // Mas de ~120 cuadros por segundo solo le daria trabajo al iPad, que muestra 60.
+    // Quien marca el ritmo es el iPad, que da cupo al terminar de descomprimir. Este minimo es solo un seguro:
+    // medido en una RTX 4060, un tope de 120 por segundo subia la espera de 2,9 a 5,7 ms.
     LARGE_INTEGER frec, t;
     QueryPerformanceFrequency(&frec);
     int64_t ultimo = 0;
-    const int64_t minimo = frec.QuadPart * 78 / 10000;
+    const int64_t minimo = frec.QuadPart * 45 / 10000;
     HANDLE pausa = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
 
     bool primero = true, hayImagen = false;
