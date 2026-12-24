@@ -8,7 +8,9 @@ permissions: {contents: read}
 concurrency: {group: ipad, cancel-in-progress: true}
 jobs:
   probar:
-    runs-on: macos-26-intel
+    # Varias clases de Mac a la vez: a veces una sola pasa horas sin equipos libres.
+    strategy: {fail-fast: false, matrix: {mac: [macos-latest, macos-15, macos-15-intel]}}
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -54,10 +56,11 @@ jobs:
           ffmpeg -y -loglevel error -sseof -75 -i sim.mov -t 60 -vf "scale=720:-2,fps=20" -c:v libx264 -preset veryfast -crf 27 -pix_fmt yuv420p -movflags +faststart sim.mp4 && base64 -b 3000 -i sim.mp4 | sed 's/^/VIDEO /' || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: fotos-de-la-prueba, path: fotos, if-no-files-found: ignore}
+        with: {name: "fotos-${{ matrix.mac }}", path: fotos, if-no-files-found: ignore}
 
   compilar:
-    runs-on: macos-26-intel
+    strategy: {fail-fast: false, matrix: {mac: [macos-latest, macos-15, macos-15-intel]}}
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
     permissions: {contents: write}
     steps:
