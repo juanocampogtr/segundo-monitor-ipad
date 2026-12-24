@@ -116,12 +116,16 @@ def _escala(ancho, monitor):
     return esperado / ancho if ancho in (32, base) and esperado > ancho else 1.0
 
 
-class Seguidor(threading.Thread):
-    """`mandar(datos)` se llama solo cuando algo cambia."""
+LATIDO = 0.1
 
-    def __init__(self, monitor, mandar):
+
+class Seguidor(threading.Thread):
+    """`mandar(datos)` se llama cuando algo cambia. `latir(datos)` repite la posicion cada LATIDO segundos: si el iPad
+    pasa mas de un cuarto de segundo sin dibujar, descarta los dos primeros cuadros del siguiente movimiento (33 ms)."""
+
+    def __init__(self, monitor, mandar, latir=None):
         super().__init__(daemon=True)
-        self.m, self.mandar, self.vivo = monitor, mandar, True
+        self.m, self.mandar, self.latir, self.vivo = monitor, mandar, latir or (lambda d: None), True
 
     def cerrar(self):
         self.vivo = False
@@ -135,7 +139,7 @@ class Seguidor(threading.Thread):
             pass  # se corto la conexion; la sesion ya se entera por su lado
 
     def _seguir(self):
-        z, antes, manija = self.m, None, None
+        z, antes, manija, ultimo = self.m, None, None, 0
         formas = {}
         while self.vivo:
             ci = CURSORINFO()
@@ -150,9 +154,13 @@ class Seguidor(threading.Thread):
                     if f := formas[ci.hCursor]:
                         self.mandar(P.empacar(P.FORMA, _FORMA.pack(*f[:4], _escala(f[0], z)) + f[4]))
                     manija = ci.hCursor
+                ahora = time.monotonic()
                 if pos != antes:
-                    antes = pos
+                    antes, ultimo = pos, ahora
                     self.mandar(P.empacar(P.CURSOR, _POS.pack(*pos)))
+                elif ahora - ultimo > LATIDO:
+                    ultimo = ahora
+                    self.latir(P.empacar(P.CURSOR, _POS.pack(*pos)))
             time.sleep(0.002)
 
     def _simular(self):

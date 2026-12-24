@@ -296,7 +296,7 @@ class _Sesion:
             self.seguidor.cerrar()
             self.seguidor = None
         if monitor and self.cursor_aparte:
-            self.seguidor = cursor.Seguidor(monitor, self._cursor)
+            self.seguidor = cursor.Seguidor(monitor, self._cursor, self.enviar)
             self.seguidor.start()
 
     def _cursor(self, datos):
