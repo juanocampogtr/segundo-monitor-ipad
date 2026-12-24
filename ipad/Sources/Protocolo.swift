@@ -7,8 +7,8 @@ enum Protocolo {
     static let version = 1
     static let maximo = 32 * 1024 * 1024
 
-    enum DelPC: UInt8 { case hola = 0x01, config = 0x02, cuadro = 0x03, aviso = 0x04 }
-    enum DelIPad: UInt8 { case hola = 0x10, toques = 0x11, recibido = 0x12, pedirClave = 0x13 }
+    enum DelPC: UInt8 { case hola = 0x01, config = 0x02, cuadro = 0x03, aviso = 0x04, cursor = 0x05, forma = 0x06, reloj = 0x07, medir = 0x08 }
+    enum DelIPad: UInt8 { case hola = 0x10, toques = 0x11, recibido = 0x12, pedirClave = 0x13, tiempos = 0x14, reloj = 0x15, luz = 0x16 }
 
     static func empacar(_ tipo: DelIPad, _ datos: Data = Data()) -> Data {
         var salida = Data([tipo.rawValue])
@@ -50,6 +50,12 @@ extension Data {
     mutating func agregar<T: FixedWidthInteger>(_ v: T) {
         Swift.withUnsafeBytes(of: v.bigEndian) { append(contentsOf: $0) }
     }
+
+    mutating func agregar(_ v: Double) { agregar(v.bitPattern) }
+
+    func realBE(en posicion: Int) -> Float { Float(bitPattern: enteroBE(en: posicion)) }
+
+    func cortoBE(en posicion: Int) -> Int { Int(self[startIndex + posicion]) << 8 | Int(self[startIndex + posicion + 1]) }
 
     func enteroBE(en posicion: Int) -> UInt32 {
         self[startIndex + posicion ..< startIndex + posicion + 4].reduce(0) { $0 << 8 | UInt32($1) }

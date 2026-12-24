@@ -1,6 +1,7 @@
 import CoreMedia
 import Foundation
 import Network
+import QuartzCore
 
 /// Espera la conexión del PC. Solo escucha en el propio iPad (127.0.0.1), adonde llega el
 /// túnel del cable USB: nadie en la red Wi-Fi puede conectarse.
@@ -14,12 +15,44 @@ final class Enlace {
     private let cola = DispatchQueue(label: "enlace", qos: .userInteractive)
     private var oyente: NWListener?
     private var conexion: NWConnection?
-    private var formato: CMVideoFormatDescription?
+    private let descompresor = Descompresor()
     private var esperaClave = true
     private var activo = false
     private var huboVideo = false
 
-    init(video: VideoView) { self.video = video }
+    init(video: VideoView) {
+        self.video = video
+        descompresor.alTerminar = { [weak self, weak pintor = video.pintor] c in
+            pintor?.poner(c)
+            self?.cola.async { self?.llegoVideo() }
+        }
+        descompresor.alFallar = { [weak self] in self?.cola.async { self?.pedirClave() } }
+        video.pintor?.alMostrar = { [weak self] c, visto in
+            var d = Data()
+            d.agregar(c.numero)
+            d.agregar(c.recibido)
+            d.agregar(c.descomprimido)
+            d.agregar(visto)
+            self?.cola.async { self?.mandar(Protocolo.empacar(.tiempos, d)) }
+        }
+        video.pintor?.alCambiarLuz = { [weak self] claro, visto in
+            var d = Data([claro ? 1 : 0])
+            d.agregar(visto)
+            self?.cola.async { self?.mandar(Protocolo.empacar(.luz, d)) }
+        }
+    }
+
+    private func llegoVideo() {
+        guard conexion != nil, !huboVideo else { return }
+        huboVideo = true
+        avisar(.conectado)
+    }
+
+    private func pedirClave() {
+        guard !esperaClave else { return }
+        esperaClave = true
+        mandar(Protocolo.empacar(.pedirClave))
+    }
 
     func iniciar() {
         let m = medidas()
@@ -94,10 +127,10 @@ final class Enlace {
         let vieja = conexion
         conexion = nil
         vieja?.cancel()
-        formato = nil
+        descompresor.cerrar()
         esperaClave = true
         huboVideo = false
-        video.vaciar()
+        video.pintor?.vaciar()
     }
 
     private func terminar(_ c: NWConnection) {
@@ -135,33 +168,45 @@ final class Enlace {
     private func recibir(_ tipo: UInt8, _ datos: Data) {
         switch Protocolo.DelPC(rawValue: tipo) {
         case .hola:
-            let saludo: [String: Any] = ["version": Protocolo.version, "ancho": tamano.ancho, "alto": tamano.alto]
+            let saludo: [String: Any] = ["version": Protocolo.version, "ancho": tamano.ancho, "alto": tamano.alto,
+                                         "capacidades": ["cursor", "tiempos"]]
             if let json = try? JSONSerialization.data(withJSONObject: saludo) {
                 mandar(Protocolo.empacar(.hola, json))
             }
         case .config:
-            formato = H264.formato(avcC: datos)
+            let f = H264.formato(avcC: datos)
+            if let f {
+                video.cambiarMedida(CMVideoFormatDescriptionGetPresentationDimensions(f, usePixelAspectRatio: false, useCleanAperture: true))
+            }
+            descompresor.configurar(f)
             esperaClave = true
-            video.vaciar()
         case .cuadro:
             guard datos.count > 5 else { return }
+            let ahora = CACurrentMediaTime()
+            let numero = datos.enteroBE(en: 0)
             var recibo = Data()
-            recibo.agregar(datos.enteroBE(en: 0))
+            recibo.agregar(numero)
+            mandar(Protocolo.empacar(.recibido, recibo))
             let clave = datos[datos.startIndex + 4] != 0
             if clave { esperaClave = false }
-            if let formato, !esperaClave,
-               let muestra = H264.muestra(datos.dropFirst(5), formato: formato, clave: clave) {
-                if video.mostrar(muestra) {
-                    if !huboVideo {
-                        huboVideo = true
-                        avisar(.conectado)
-                    }
-                } else {
-                    esperaClave = true
-                    mandar(Protocolo.empacar(.pedirClave))
-                }
-            }
-            mandar(Protocolo.empacar(.recibido, recibo))
+            if !esperaClave { descompresor.descomprimir(datos.dropFirst(5), clave: clave, numero: numero, recibido: ahora) }
+        case .cursor:
+            guard datos.count == 9 else { return }
+            let visible = datos[datos.startIndex] != 0
+            video.pintor?.moverCursor(visible ? SIMD2(datos.realBE(en: 1), datos.realBE(en: 5)) : nil)
+        case .forma:
+            guard datos.count > 12 else { return }
+            video.pintor?.formaCursor(
+                ancho: datos.cortoBE(en: 0), alto: datos.cortoBE(en: 2),
+                centro: SIMD2(Float(datos.cortoBE(en: 4)), Float(datos.cortoBE(en: 6))),
+                escala: datos.realBE(en: 8), pixeles: Data(datos.dropFirst(12)))
+        case .reloj:
+            var d = datos
+            d.agregar(CACurrentMediaTime())
+            mandar(Protocolo.empacar(.reloj, d))
+        case .medir:
+            guard datos.count == 9 else { return }
+            video.pintor?.medirEn(datos[datos.startIndex] != 0 ? SIMD2(datos.realBE(en: 1), datos.realBE(en: 5)) : nil)
         case .aviso:
             huboVideo = false
             avisar(.aviso(String(decoding: datos, as: UTF8.self)))

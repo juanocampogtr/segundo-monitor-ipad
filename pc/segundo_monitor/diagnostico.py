@@ -50,8 +50,13 @@ def animar(x, y, ancho, alto):
     raiz.mainloop()
 
 
+def comando():
+    """Como volver a abrir este mismo programa."""
+    return [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(pathlib.Path(sys.argv[0]).resolve())]
+
+
 def _lanzar_animacion(m):
-    base = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(pathlib.Path(sys.argv[0]).resolve())]
+    base = comando()
     zona = f"{m['x'] + 100},{m['y'] + 100},{min(1600, m['ancho'] - 200)},{min(900, m['alto'] - 200)}"
     return subprocess.Popen([*base, f"--animar={zona}"])
 
@@ -74,7 +79,7 @@ def correr(ffmpeg, avisar=lambda t: None):
     estaba = bool(virtual and virtual["encendido"])
     m = None
     if virtual:
-        m = pantallas.encender(virtual["nombre"], 2160, 1620)
+        m = pantallas.encender(virtual["nombre"], 2160, 1620, hz=120)
         anotar(f"  Resolución: {m['ancho']} × {m['alto']} a {m['hz']} Hz" if m else "  ERROR: no se pudo encender.")
     m = m or next((x for x in lista if x["principal"]), None)
     animacion = None
@@ -84,7 +89,7 @@ def correr(ffmpeg, avisar=lambda t: None):
             anotar(f"Captura de {m['nombre']} (gráfica: {fab}):")
             animacion = _lanzar_animacion(m)
             time.sleep(2)
-            for nombre, args in captura.opciones(m, 40, 60):
+            for nombre, args in captura.opciones(m, 40, 60, True):
                 llegadas, pesos, ini = [], [], time.monotonic()
                 try:
                     with captura.Captura(ffmpeg, args, log) as c:

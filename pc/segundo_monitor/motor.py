@@ -3,14 +3,16 @@ import collections
 import json
 import logging
 import socket
+import statistics
+import struct
 import threading
 import time
 
-from . import __version__, captura, entrada, pantallas, protocolo as P, usbmux
+from . import __version__, captura, cursor, entrada, pantallas, protocolo as P, retraso, usbmux
 
 log = logging.getLogger("segundo_monitor")
 CALIDADES = {"Fluida": 20, "Equilibrada": 40, "Máxima": 80}
-EN_VUELO = 4  # cuadros enviados sin confirmar; limita el retraso acumulado
+EN_VUELO = 3  # cuadros enviados sin confirmar; limita el retraso acumulado
 
 
 class SinMonitor(Exception):
@@ -26,7 +28,9 @@ class Motor:
         self.reiniciar_ev = threading.Event()
         self.cap = None
         self.preferida = {}
-        self.stats = dict(fps=0, ms=0, metodo="", mbps=0, ultimo=0.0)
+        self.stats = dict(fps=0, ms=0, metodo="", mbps=0, ultimo=0.0, vista=0)
+        self.sesion = None
+        self.monitor = None
         self.toques_recibidos = 0
         self.estado = None
 
@@ -119,7 +123,8 @@ class Motor:
             raise SinMonitor("Windows no tiene un segundo monitor")
         if m["virtual"]:
             pos = self.aj.get("posicion")
-            m = pantallas.encender(m["nombre"], ancho, alto, tuple(pos) if pos else None)
+            m = pantallas.encender(m["nombre"], ancho, alto, tuple(pos) if pos else None,
+                                   120 if self.aj.get("hz120", True) else 60)
             if m is None:
                 raise SinMonitor("No se pudo encender el monitor virtual")
         return m
@@ -137,11 +142,13 @@ class Motor:
         if hola.get("version") != P.VERSION:
             raise captura.ErrorCaptura("La app del iPad y la del PC son de versiones distintas")
         sock.settimeout(None)
-        s = _Sesion(self, sock)
+        s = self.sesion = _Sesion(self, sock, hola.get("capacidades", []))
         monitor = None
         try:
             lector = threading.Thread(target=s.leer, daemon=True)
             lector.start()
+            if "tiempos" in s.capacidades:
+                threading.Thread(target=s._sincronizar, daemon=True).start()
             while not s.fin.is_set() and not self.parar_ev.is_set():
                 self.reiniciar_ev.clear()
                 try:
@@ -151,11 +158,15 @@ class Motor:
                     self._estado("sin_monitor", str(e))
                     s.fin.wait(3)
                     continue
+                self.monitor = monitor
                 s.entrada_para(monitor)
+                s.cursor_para(monitor)
                 self._transmitir(s, monitor)
         finally:
             s.fin.set()
+            self.sesion = None
             self._cortar_captura()
+            s.cursor_para(None)
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
@@ -167,14 +178,24 @@ class Motor:
                 if pos:
                     self.aj["posicion"] = list(pos)
 
+    def medir(self, comando):
+        s, m = self.sesion, self.monitor
+        if not s or not m:
+            raise ValueError("Conecta primero el iPad.")
+        if "tiempos" not in s.capacidades:
+            raise ValueError("Falta actualizar la app del iPad: corre «Instalar en iPad.bat».")
+        if m.get("principal"):
+            raise ValueError("Elige el monitor virtual para medir.")
+        return f"{m['ancho']} × {m['alto']} a {m['hz']} Hz, {self.stats['metodo']}\n" + retraso.medir(s, m, comando)
+
     def _transmitir(self, s, monitor):
         mbps, fps = CALIDADES.get(self.aj.get("calidad"), 40), 60
         if self.prueba:
             ops = captura.opciones_prueba(monitor["ancho"], monitor["alto"], min(mbps, 20), 30,
                                           self.prueba if isinstance(self.prueba, str) else None)
         else:
-            ops = captura.opciones(monitor, mbps, fps)
-        clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("adaptador"))
+            ops = captura.opciones(monitor, mbps, fps, s.cursor_aparte)
+        clave = (monitor["nombre"], monitor["ancho"], monitor["alto"], monitor.get("hz"), monitor.get("adaptador"))
         ops.sort(key=lambda o: o[0] != self.preferida.get(clave))
         ultimo = ""
         for nombre, args in ops:
@@ -196,7 +217,7 @@ class Motor:
                         if not enviados:
                             self.preferida[clave] = nombre
                             self.stats["metodo"] = nombre
-                            self._estado("conectado", f"{monitor['ancho']} × {monitor['alto']}")
+                            self._estado("conectado", f"{monitor['ancho']} × {monitor['alto']}" + (f" a {monitor['hz']} Hz" if monitor.get("hz") else ""))
                         s.cuadro(es_clave, datos)
                         enviados += 1
                 except captura.ErrorCaptura as e:
@@ -216,11 +237,18 @@ class Motor:
 
 
 class _Sesion:
-    def __init__(self, motor, sock):
-        self.m, self.sock = motor, sock
+    def __init__(self, motor, sock, capacidades=()):
+        self.m, self.sock, self.capacidades = motor, sock, capacidades
+        self.cursor_aparte = "cursor" in capacidades
+        self.seguidor = None
+        self.escribir = threading.Lock()
+        self.reloj = retraso.Reloj()
+        self.luces = collections.deque(maxlen=2000)
+        self.pasos = collections.deque(maxlen=600)  # ms de cable, descompresion y espera de pantalla
         self.fin = threading.Event()
         self.cupo = threading.Semaphore(EN_VUELO)
         self.salidas = collections.OrderedDict()
+        self.enviados = {}
         self.candado = threading.Lock()
         self.numero = 0
         self.entrada = None
@@ -235,9 +263,43 @@ class _Sesion:
             self.entrada.cerrar()
         self.entrada = entrada.Entrada(monitor, modo, self.m.sistema, log)
 
+    def cursor_para(self, monitor):
+        if self.seguidor and self.seguidor.m == monitor:
+            return
+        if self.seguidor:
+            self.seguidor.cerrar()
+            self.seguidor = None
+        if monitor and self.cursor_aparte:
+            self.seguidor = cursor.Seguidor(monitor, self.enviar)
+            self.seguidor.start()
+
+    def _sincronizar(self):
+        try:
+            n = 0
+            while not self.fin.is_set():
+                self.enviar(P.empacar(P.RELOJ, struct.pack(">d", time.perf_counter())))
+                n += 1
+                self.fin.wait(0.05 if n < 20 else 1)
+        except OSError:
+            pass
+
+    def _tiempos(self, datos):
+        numero, recibido, listo, visto = struct.unpack(">Iddd", datos)
+        with self.candado:
+            t = self.enviados.pop(numero, None)
+            for viejo in [k for k in self.enviados if k < numero]:
+                del self.enviados[viejo]
+        if t is None or not self.reloj.listo:
+            return
+        llegada = self.reloj.a_pc(recibido)
+        self.pasos.append(((llegada - t) * 1000, (listo - recibido) * 1000, (visto - listo) * 1000))
+        if len(self.pasos) % 30 == 0:
+            self.m.stats["vista"] = round(statistics.median(sum(p) for p in list(self.pasos)[-60:]))
+
     def enviar(self, datos):
         try:
-            self.sock.sendall(datos)
+            with self.escribir:  # video, cursor y reloj escriben desde hilos distintos
+                self.sock.sendall(datos)
         except OSError:
             self.fin.set()
             raise
@@ -249,6 +311,8 @@ class _Sesion:
         self.numero = (self.numero + 1) & 0xFFFFFFFF
         with self.candado:
             self.salidas[self.numero] = time.perf_counter()
+            if "tiempos" in self.capacidades:
+                self.enviados[self.numero] = time.perf_counter()
         self.enviar(P.empacar(P.CUADRO, self.numero.to_bytes(4, "big") + bytes([clave]) + datos))
         self.b_stats += len(datos)
 
@@ -262,6 +326,13 @@ class _Sesion:
                     self.m.toques_recibidos += 1
                     if self.entrada:
                         self.entrada.recibir(P.leer_toques(datos))
+                elif tipo == P.TIEMPOS:
+                    self._tiempos(datos)
+                elif tipo == P.ECO_RELOJ:
+                    self.reloj.eco(*struct.unpack(">dd", datos))
+                elif tipo == P.LUZ:
+                    claro, hora = struct.unpack(">Bd", datos)
+                    self.luces.append((hora, claro))
                 elif tipo == P.PEDIR_CLAVE:
                     self.m._cortar_captura()
         except Exception as e:

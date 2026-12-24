@@ -5,9 +5,8 @@ import UIKit
 final class VideoView: UIView {
     var alTocar: (([Toque]) -> Void)?
 
-    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
-    private var capa: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
-    private lazy var capaVideo = capa  // se usa fuera del hilo principal; la capa lo permite
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+    private(set) lazy var pintor: Pintor? = Pintor(capa: layer as! CAMetalLayer)
 
     private let candado = NSLock()
     private var medida = CGSize.zero
@@ -22,28 +21,23 @@ final class VideoView: UIView {
         isAccessibilityElement = true
         accessibilityIdentifier = "video"
         accessibilityLabel = "Pantalla del PC"
-        capa.videoGravity = .resizeAspect
-        _ = capaVideo
+        _ = pintor
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func vaciar() { capaVideo.flushAndRemoveImage() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let e = window?.screen.nativeScale ?? UIScreen.main.nativeScale
+        layer.contentsScale = e
+        pintor?.cambiarTamano(CGSize(width: (bounds.width * e).rounded(), height: (bounds.height * e).rounded()))
+    }
 
-    /// Devuelve false si el decodificador falló y hace falta empezar en un cuadro completo.
-    func mostrar(_ m: CMSampleBuffer) -> Bool {
-        if capaVideo.status == .failed || capaVideo.requiresFlushToResumeDecoding {
-            capaVideo.flush()
-            return false
-        }
-        if let f = CMSampleBufferGetFormatDescription(m) {
-            let d = CMVideoFormatDescriptionGetPresentationDimensions(f, usePixelAspectRatio: false, useCleanAperture: true)
-            candado.lock()
-            medida = d
-            candado.unlock()
-        }
-        capaVideo.enqueue(m)
-        return true
+    /// Medidas del video, para ubicar los toques. Se llama desde el hilo de la conexión.
+    func cambiarMedida(_ m: CGSize) {
+        candado.lock()
+        medida = m
+        candado.unlock()
     }
 
     private var zona: CGRect {

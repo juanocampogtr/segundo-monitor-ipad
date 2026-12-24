@@ -139,9 +139,10 @@ def modos(nombre):
     return s
 
 
-def mejor_modo(disponibles, ancho, alto):
-    """El modo a 60 Hz mas parecido a la pantalla del iPad: nativo, misma proporcion, o el mas cercano."""
-    a60 = [m for m in disponibles if 59 <= m[2] <= 60] or list(disponibles)
+def mejor_modo(disponibles, ancho, alto, hz=60):
+    """El modo a `hz` (si no hay, a 60) mas parecido a la pantalla del iPad: nativo, misma proporcion, o el mas cercano."""
+    a60 = ([m for m in disponibles if hz - 1 <= m[2] <= hz and m[:2] == (ancho, alto)]
+           or [m for m in disponibles if 59 <= m[2] <= 60] or list(disponibles))
     if not a60:
         return None
     if exactos := [m for m in a60 if m[:2] == (ancho, alto)]:
@@ -151,13 +152,13 @@ def mejor_modo(disponibles, ancho, alto):
     return min(caben, key=lambda m: (round(abs(m[0] / m[1] - prop), 2), abs(m[0] - ancho), -m[2]))
 
 
-def encender(nombre, ancho, alto, posicion=None):
+def encender(nombre, ancho, alto, posicion=None, hz=60):
     """Enciende el monitor virtual con la resolucion del iPad. Devuelve el monitor o None."""
     m = buscar(nombre)
     if m is None or not m["virtual"]:
         return m
-    elegido = mejor_modo(modos(nombre), ancho, alto)
-    if m["encendido"] and elegido and (m["ancho"], m["alto"]) == elegido[:2]:
+    elegido = mejor_modo(modos(nombre), ancho, alto, hz)
+    if m["encendido"] and elegido and (m["ancho"], m["alto"], m["hz"]) == elegido:
         return m
     if elegido:
         if m["encendido"]:

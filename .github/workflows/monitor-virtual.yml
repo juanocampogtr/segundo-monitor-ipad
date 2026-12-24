@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["pc/preparar_monitor.ps1", "pc/segundo_monitor/pantallas.py", "pc/segundo_monitor/entrada.py", "pc/tests/monitor_virtual.py", "pc/tests/demo.*", ".github/workflows/monitor-virtual.yml"]
+    paths: ["pc/preparar_monitor.ps1", "pc/segundo_monitor/pantallas.py", "pc/segundo_monitor/entrada.py", "pc/segundo_monitor/cursor.py", "pc/segundo_monitor/diagnostico.py", "pc/tests/monitor_virtual.py", "pc/tests/demo.*", ".github/workflows/monitor-virtual.yml"]
 permissions: {contents: read}
 jobs:
   windows:

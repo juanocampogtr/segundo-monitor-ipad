@@ -127,9 +127,9 @@ def test_no_acumula_si_el_ipad_no_responde():
     ip.start()
     m = Motor({}, tcp=("127.0.0.1", ip.puerto), prueba=True, sistema=Falso())
     m.iniciar()
-    assert hasta(lambda: len(ip.cuadros) == 4)
+    assert hasta(lambda: len(ip.cuadros) == 3)
     time.sleep(1)
-    assert len(ip.cuadros) == 4
+    assert len(ip.cuadros) == 3
     assert hasta(lambda: ip.sesiones >= 2)  # se rinde y reconecta
     m.detener()
 
@@ -219,6 +219,8 @@ def test_mejor_modo():
     m = {(1920, 1080, 60), (2160, 1620, 60), (1440, 1080, 60), (2160, 1620, 120)}
     assert pantallas.mejor_modo(m, 2160, 1620) == (2160, 1620, 60)
     assert pantallas.mejor_modo(m - {(2160, 1620, 60), (2160, 1620, 120)}, 2160, 1620) == (1440, 1080, 60)
+    assert pantallas.mejor_modo(m, 2160, 1620, 120) == (2160, 1620, 120)
+    assert pantallas.mejor_modo(m, 2360, 1640, 120)[2] == 60
     assert pantallas.mejor_modo(set(), 1, 1) is None
 
 
@@ -239,3 +241,57 @@ def test_nivel_corregido_en_la_cabecera():
     with captura.Captura("ffmpeg", fuente) as c:
         tipo, _, avcc = next(iter(c))
     assert tipo == "config" and avcc[3] == 52 and avcc[8 + 3] == 52
+
+
+class IPadNuevo(IPad):
+    """Dibuja a 15 ms de recibir, con un reloj adelantado 1000 s."""
+
+    def _atender(self, s):
+        self.cursores, self.formas = [], []
+        ahora = lambda: time.perf_counter() + 1000
+        P.leer(s)
+        s.sendall(P.empacar_json(P.HOLA_IPAD, {"version": 1, "ancho": 640, "alto": 480, "capacidades": ["cursor", "tiempos"]}))
+        while True:
+            t, d = P.leer(s)
+            if t == P.CUADRO:
+                r = ahora()
+                self.cuadros.append(d[5:])
+                s.sendall(P.empacar(P.RECIBIDO, d[:4]) + P.empacar(P.TIEMPOS, d[:4] + struct.pack(">ddd", r, r + .005, r + .015)))
+            elif t == P.RELOJ:
+                s.sendall(P.empacar(P.ECO_RELOJ, d + struct.pack(">d", ahora())))
+            elif t == P.CURSOR:
+                self.cursores.append(struct.unpack(">Bff", d))
+            elif t == P.FORMA:
+                self.formas.append(d)
+
+
+@necesita_ffmpeg
+def test_cursor_y_tiempos():
+    ip = IPadNuevo()
+    ip.start()
+    m = Motor({}, tcp=("127.0.0.1", ip.puerto), prueba=True, sistema=Falso())
+    m.iniciar()
+    assert hasta(lambda: m.stats["vista"] and len(ip.formas) == 1 and len(ip.cuadros) > 60)
+    assert 14 <= m.stats["vista"] <= 30, m.stats
+    if not pantallas.WINDOWS:
+        assert len(ip.cursores) > 50
+        w, h, cx, cy, e = struct.unpack(">HHHHf", ip.formas[0][:12])
+        assert (w, h, cx, e) == (48, 48, 24, 1.0) and len(ip.formas[0]) == 12 + 48 * 48 * 4
+    m.detener()
+
+
+def test_cursor_transparencia_e_inversion():
+    from segundo_monitor.cursor import componer
+    # transparente, rojo opaco, blanco al 50 %, invertido, transparente
+    negro = bytes([0, 0, 0, 0, 0, 0, 255, 0, 128, 128, 128, 0, 255, 255, 255, 0, 0, 0, 0, 0])
+    blanco = bytes([255, 255, 255, 0, 0, 0, 255, 0, 255, 255, 255, 0, 0, 0, 0, 0, 255, 255, 255, 0])
+    r = componer(5, 1, negro, blanco)
+    assert r[0:4] == b"\0\0\0\0" and r[4:8] == b"\0\0\xff\xff" and r[8:12] == bytes([128] * 4)
+    assert r[12:16] == b"\0\0\0\xff" and r[16:20] == b"\xff" * 4
+
+
+def test_retraso_se_empareja_bien():
+    from segundo_monitor.retraso import emparejar
+    cambios = [(1.0, 1), (1.25, 0), (1.5, 1), (1.75, 0)]
+    llegadas = [(1.03, 1), (1.3, 0), (1.76, 0)]
+    assert [round(x) for x in emparejar(cambios, llegadas)] == [30, 50, 10]

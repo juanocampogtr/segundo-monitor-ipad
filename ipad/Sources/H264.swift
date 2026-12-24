@@ -56,18 +56,6 @@ enum H264 {
             allocator: nil, dataBuffer: bloque, formatDescription: formato, sampleCount: 1,
             sampleTimingEntryCount: 1, sampleTimingArray: &tiempo, sampleSizeEntryCount: 1,
             sampleSizeArray: &largo, sampleBufferOut: &muestra) == noErr, let muestra else { return nil }
-        if let lista = CMSampleBufferGetSampleAttachmentsArray(muestra, createIfNecessary: true),
-           CFArrayGetCount(lista) > 0 {
-            let d = unsafeBitCast(CFArrayGetValueAtIndex(lista, 0), to: CFMutableDictionary.self)
-            // Sin cola de reproducción: cada cuadro se muestra apenas se decodifica.
-            poner(d, kCMSampleAttachmentKey_DisplayImmediately, true)
-            poner(d, kCMSampleAttachmentKey_NotSync, !clave)
-        }
         return muestra
-    }
-
-    private static func poner(_ d: CFMutableDictionary, _ llave: CFString, _ valor: Bool) {
-        CFDictionarySetValue(d, Unmanaged.passUnretained(llave).toOpaque(),
-                             Unmanaged.passUnretained(valor ? kCFBooleanTrue! : kCFBooleanFalse!).toOpaque())
     }
 }

@@ -15,12 +15,19 @@ HOLA_PC = 0x01  # json
 CONFIG = 0x02  # avcC (SPS y PPS)
 CUADRO = 0x03  # numero u32, clave u8, H.264 con longitudes de 4 bytes
 AVISO = 0x04  # texto utf-8
+CURSOR = 0x05  # visible u8, x f32, y f32 (0..1)
+FORMA = 0x06  # ancho, alto, centro_x, centro_y u16, escala f32, BGRA premultiplicado
+RELOJ = 0x07  # hora del PC f64
+MEDIR = 0x08  # activo u8, x f32, y f32
 
 # iPad -> PC
 HOLA_IPAD = 0x10  # json
 TOQUES = 0x11  # cantidad u8 + _TOQUE por cada uno
 RECIBIDO = 0x12  # numero u32
 PEDIR_CLAVE = 0x13  # vacio
+TIEMPOS = 0x14  # numero u32; recibido, descomprimido, en pantalla f64 (reloj del iPad)
+ECO_RELOJ = 0x15  # hora del PC f64, hora del iPad f64
+LUZ = 0x16  # claro u8, en pantalla f64
 
 _CAB = struct.Struct(">BI")
 _TOQUE = struct.Struct(">BBBHHHbb")

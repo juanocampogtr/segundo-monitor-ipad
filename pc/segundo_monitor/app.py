@@ -5,16 +5,16 @@ import logging
 import logging.handlers
 import os
 import pathlib
-import subprocess
+import struct
 import sys
 import time
 
-from . import __version__, diagnostico, pantallas
+from . import __version__, diagnostico, pantallas, protocolo as P, retraso
 from .motor import CALIDADES, Motor
 
 CARPETA = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / ".config")) / "SegundoMonitor"
 AJUSTES = CARPETA / "ajustes.json"
-BASICOS = {"monitor": None, "calidad": "Equilibrada", "dedo": "tactil", "apagar_virtual": True, "posicion": None}
+BASICOS = {"monitor": None, "calidad": "Equilibrada", "dedo": "tactil", "apagar_virtual": True, "posicion": None, "hz120": True}
 
 TEXTOS = {
     "sin_servicio": ("Falta el controlador de Apple", "Instala «Dispositivos Apple» desde Microsoft Store y vuelve a abrir este programa."),
@@ -78,6 +78,7 @@ def ventana(aj):
     nombres, valores = [], []
     mon, cal, dedo = tk.StringVar(), tk.StringVar(value=aj["calidad"]), tk.StringVar()
     apagar = tk.BooleanVar(value=aj["apagar_virtual"])
+    hz120 = tk.BooleanVar(value=aj["hz120"])
     DEDOS = {"Táctil (como una tableta)": "tactil", "Ratón (mejor para Blender)": "raton"}
     dedo.set(next(k for k, v in DEDOS.items() if v == aj["dedo"]))
 
@@ -91,7 +92,7 @@ def ventana(aj):
     def cambio(_=None):
         if mon.get() in nombres:
             aj["monitor"] = valores[nombres.index(mon.get())]
-        aj.update(calidad=cal.get(), dedo=DEDOS[dedo.get()], apagar_virtual=apagar.get())
+        aj.update(calidad=cal.get(), dedo=DEDOS[dedo.get()], apagar_virtual=apagar.get(), hz120=hz120.get())
         guardar(aj)
         motor.aplicar_ajustes()
         marco.focus_set()
@@ -115,7 +116,9 @@ def ventana(aj):
     fila(3, "Calidad", cal, list(CALIDADES))
     fila(4, "Dedo", dedo, list(DEDOS))
     ttk.Checkbutton(marco, text="Apagar el monitor virtual cuando el iPad no esté", variable=apagar,
-                    command=cambio).grid(row=5, column=0, columnspan=2, sticky="w", pady=(px(10), px(16)))
+                    command=cambio).grid(row=5, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
+    ttk.Checkbutton(marco, text="120 Hz: menos retraso, un poco más de trabajo para la gráfica", variable=hz120,
+                    command=cambio).grid(row=6, column=0, columnspan=2, sticky="w", pady=(px(4), px(16)))
 
     def preparar():
         import ctypes
@@ -127,17 +130,15 @@ def ventana(aj):
         os.startfile(CARPETA)
 
     botones = ttk.Frame(marco)
-    botones.grid(row=6, column=0, columnspan=2, sticky="w")
+    botones.grid(row=7, column=0, columnspan=2, sticky="w")
     ttk.Button(botones, text="Preparar monitor virtual", command=preparar).pack(side="left", padx=(0, px(8)))
     ttk.Button(botones, text="Abrir registro", command=abrir_registro).pack(side="left")
 
     def diagnosticar():
         import threading
-        nonlocal motor
-        if estado[0] == "conectado":
-            return
+        conectado = estado[0] == "conectado"
         v = tk.Toplevel(raiz)
-        v.title("Diagnóstico")
+        v.title("Retraso" if conectado else "Diagnóstico")
         texto = tk.Text(v, width=84, height=18, font=("Segoe UI", 10), wrap="word", padx=px(14), pady=px(12), relief="flat")
         texto.pack(fill="both", expand=True)
         copiar = ttk.Button(v, text="Copiar", state="disabled",
@@ -147,6 +148,14 @@ def ventana(aj):
         lineas = queue.SimpleQueue()
 
         def trabajo():
+            if conectado:  # con el iPad conectado se mide el retraso real
+                lineas.put("Midiendo unos 20 segundos. Deja libre la esquina superior izquierda del iPad…")
+                try:
+                    lineas.put(f"Segundo Monitor {__version__}\n" + motor.medir(diagnostico.comando()))
+                except (ValueError, OSError) as e:
+                    lineas.put(f"No se pudo medir. {e}")
+                lineas.put(None)
+                return
             motor.detener()
             try:
                 diagnostico.correr(ruta_ffmpeg(), lineas.put)
@@ -159,8 +168,9 @@ def ventana(aj):
             while not lineas.empty():
                 t = lineas.get()
                 if t is None:
-                    motor = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
-                    motor.iniciar()
+                    if not conectado:
+                        motor = Motor(aj, ruta_ffmpeg(), al_cambiar=lambda *e: cola.put(e))
+                        motor.iniciar()
                     bdiag["state"] = "normal"
                     if v.winfo_exists():
                         copiar["state"] = "normal"
@@ -181,11 +191,14 @@ def ventana(aj):
         while not cola.empty():
             estado[:] = cola.get()
             t, d = TEXTOS.get(estado[0], (estado[0], ""))
+            if bdiag["state"] != "disabled" or estado[0] == "conectado":
+                bdiag["text"] = "Medir retraso" if estado[0] == "conectado" else "Diagnóstico"
             titulo["text"], detalle["text"] = t, d or estado[1]
         if estado[0] == "conectado":
             s = motor.stats
             quieta = "  (imagen quieta)" if time.monotonic() - s["ultimo"] > 1.5 else ""
-            detalle["text"] = f"{estado[1]}  ·  {s['fps']} fps{quieta}  ·  {s['ms']} ms por el cable  ·  {s['metodo']}"
+            hasta = f"{s['vista']} ms hasta la pantalla" if s["vista"] else f"{s['ms']} ms por el cable"
+            detalle["text"] = f"{estado[1]}  ·  {s['fps']} fps{quieta}  ·  {hasta}  ·  {s['metodo']}"
         raiz.after(300, tic)
 
     def cerrar():
@@ -219,6 +232,8 @@ def main():
     p.add_argument("--consola", action="store_true", help="sin ventana")
     p.add_argument("--listar", action="store_true", help="muestra los monitores y termina")
     p.add_argument("--animar", help=argparse.SUPPRESS)
+    p.add_argument("--parpadear", help=argparse.SUPPRESS)
+    p.add_argument("--luz", help=argparse.SUPPRESS)
     p.add_argument("--diagnostico", action="store_true", help="prueba cable, monitor y captura")
     p.add_argument("--tcp", help="equipo:puerto en vez del cable (desarrollo)")
     p.add_argument("--prueba", nargs="?", const=True, default=False, help="envia una imagen de prueba o un archivo de video")
@@ -237,6 +252,9 @@ def main():
         return 0
     if a.animar:
         diagnostico.animar(*map(int, a.animar.split(",")))
+        return 0
+    if a.parpadear:
+        retraso.parpadear(*map(int, a.parpadear.split(",")))
         return 0
     if a.diagnostico:
         print(diagnostico.correr(ruta_ffmpeg()))
@@ -257,7 +275,14 @@ def main():
         while time.monotonic() < fin:
             time.sleep(1)
             maximo = max(maximo, motor.stats["fps"])
-    except KeyboardInterrupt:
+            if a.luz and motor.sesion:
+                motor.sesion.enviar(P.empacar(P.MEDIR, struct.pack(">Bff", 1, *map(float, a.luz.split(",")))))
+                if motor.sesion.luces:
+                    motor.stats["luces"] = max(len(motor.sesion.luces), motor.stats.get("luces", 0))
+                if motor.sesion.pasos:
+                    motor.stats["pasos"] = retraso.resumen_pasos(list(motor.sesion.pasos))
+                logging.info("medidas %s", motor.stats)
+    except (KeyboardInterrupt, OSError):
         pass
     motor.detener()
     print(json.dumps({"fps_max": maximo, "toques": motor.toques_recibidos, **motor.stats}, ensure_ascii=False))

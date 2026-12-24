@@ -52,7 +52,7 @@ def _codificador(nombre, mbps, fps):
     return ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", *tasa, *comun]
 
 
-def _nvidia_al_instante(monitor, mbps, fps, veces):
+def _nvidia_al_instante(monitor, mbps, fps, veces, raton):
     """Entrega cada cuadro en cuanto Windows lo dibuja, en vez de despertarse a intervalos fijos
     (el reloj de Windows es impreciso y se saltaba cuadros). Con la imagen quieta no manda nada,
     asi que la calidad es constante y no depende de cuadros posteriores."""
@@ -61,7 +61,7 @@ def _nvidia_al_instante(monitor, mbps, fps, veces):
     # El codificador reparte por `ritmo`, no por los cuadros reales. 240M: lo que admite el nivel 5.2.
     tope = min(240, mbps * 2 * veces)
     return ["-init_hw_device", f"d3d11va=dx:{monitor['adaptador']}", "-filter_hw_device", "dx",
-            "-filter_complex", f"ddagrab=output_idx={monitor['salida']}:framerate={ritmo}:draw_mouse=1:dup_frames=0",
+            "-filter_complex", f"ddagrab=output_idx={monitor['salida']}:framerate={ritmo}:draw_mouse={raton}:dup_frames=0",
             "-fps_mode", "passthrough", "-c:v", "h264_nvenc", "-preset", "p3", "-tune", "ull", "-delay", "0",
             "-zerolatency", "1", "-profile:v", "high", "-rc", "vbr", "-cq", str(cq), "-b:v", "0", "-maxrate", f"{tope}M",
             "-bufsize", f"{mbps * 2 * 1000 // fps}k", "-bf", "0", "-g", "1200",
@@ -69,11 +69,11 @@ def _nvidia_al_instante(monitor, mbps, fps, veces):
             "-bsf:v", "h264_metadata=level=5.2"]
 
 
-def opciones(monitor, mbps, fps):
+def opciones(monitor, mbps, fps, cursor_aparte=False):
     """Formas de capturar el monitor, de la mejor a la mas compatible: (nombre, argumentos)."""
-    lista = []
+    lista, raton = [], 0 if cursor_aparte else 1
     if monitor.get("salida") is not None:
-        captura = (f"ddagrab=output_idx={monitor['salida']}:framerate={fps}:draw_mouse=1")
+        captura = (f"ddagrab=output_idx={monitor['salida']}:framerate={fps}:draw_mouse={raton}")
         base = ["-init_hw_device", f"d3d11va=dx:{monitor['adaptador']}", "-filter_hw_device", "dx"]
         bajada = captura + ",hwdownload,format=bgra"
         if monitor["fabricante"] == NVIDIA:
@@ -82,7 +82,7 @@ def opciones(monitor, mbps, fps):
             lista.append(("AMD directo", base + ["-filter_complex", captura], "h264_amf"))
         lista.append(("NVIDIA con copia", base + ["-filter_complex", bajada], "h264_nvenc"))
         lista.append(("procesador", base + ["-filter_complex", bajada + ",format=yuv420p"], "libx264"))
-    gdi = ["-f", "gdigrab", "-framerate", str(fps), "-draw_mouse", "1",
+    gdi = ["-f", "gdigrab", "-framerate", str(fps), "-draw_mouse", str(raton),
            "-offset_x", str(monitor["x"]), "-offset_y", str(monitor["y"]),
            "-video_size", f"{monitor['ancho']}x{monitor['alto']}", "-i", "desktop"]
     lista.append(("compatible con NVIDIA", gdi, "h264_nvenc"))
@@ -91,7 +91,7 @@ def opciones(monitor, mbps, fps):
     if monitor.get("salida") is not None and monitor["fabricante"] == NVIDIA:
         # Medido en una RTX 4060: a 2x salen ~60-69 fps parejos (peor caso 17 ms). A 4x salian 135 fps
         # en un monitor de 60 Hz: cuadros repetidos que solo ocupaban el cable y el iPad.
-        salida.insert(0, ("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps, 2)))
+        salida.insert(0, ("NVIDIA al instante", _nvidia_al_instante(monitor, mbps, fps, 4 if monitor.get("hz", 60) > 100 else 2, raton)))
     return salida
 
 
