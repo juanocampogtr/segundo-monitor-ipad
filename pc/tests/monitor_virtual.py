@@ -144,5 +144,114 @@ png = b"\x89PNG\r\n\x1a\n" + t(b"IHDR", struct.pack(">IIBBBBB", celda * len(form
 b = base64.b64encode(png).decode()
 for i in range(0, len(b), 3000):
     print("CURSORES", b[i:i + 3000])
+
+# Reacomodar las pantallas con el iPad conectado, como en Configuracion de Windows
+import socket
+from segundo_monitor.motor import Motor, _Sesion
+pantallas.encender(n, 2160, 1620, pos, hz=120)
+principal = next(x for x in pantallas.listar() if x["principal"])
+motor = Motor({})
+a, b = socket.socketpair()
+s = _Sesion(motor, a, ["cursor"])
+m = pantallas.buscar(n)
+motor.monitor = s.zona = m
+s.entrada_para(m)
+s.cursor_para(m)
+threading.Thread(target=s._vigilar, daemon=True).start()
+llegan = []
+
+
+def recibir():
+    try:
+        while True:
+            tipo, d = P.leer(b)
+            if tipo == P.CURSOR:
+                llegan.append(struct.unpack(">Bff", d))
+    except Exception:
+        pass
+
+
+threading.Thread(target=recibir, daemon=True).start()
+
+
+class CABEZA(ctypes.Structure):
+    _fields_ = [("tipo", ctypes.c_int32), ("tamano", ctypes.c_uint32), ("adaptador", ctypes.c_int64), ("id", ctypes.c_uint32)]
+
+
+def escalar(nombre, porcentaje):
+    """Cambia la escala como lo hace Configuracion. No tiene API publica; solo se usa aqui, para probar."""
+    u = ctypes.windll.user32
+    ESCALAS = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
+    np, nm = ctypes.c_uint32(), ctypes.c_uint32()
+    u.GetDisplayConfigBufferSizes(2, ctypes.byref(np), ctypes.byref(nm))
+    rutas, modos = (ctypes.c_ubyte * (72 * np.value))(), (ctypes.c_ubyte * (64 * nm.value))()
+    u.QueryDisplayConfig(2, ctypes.byref(np), rutas, ctypes.byref(nm), modos, None)
+    for i in range(np.value):
+        adaptador, ident = struct.unpack_from("<qI", bytes(rutas), 72 * i)
+        pide = ctypes.create_string_buffer(struct.pack("<iIqI", 1, 84, adaptador, ident) + bytes(64), 84)
+        u.DisplayConfigGetDeviceInfo(pide)
+        if pide.raw[20:].decode("utf-16-le").split("\0")[0] != nombre:
+            continue
+        lee = ctypes.create_string_buffer(struct.pack("<iIqI", -3, 32, adaptador, ident) + bytes(12), 32)
+        r1 = u.DisplayConfigGetDeviceInfo(lee)
+        menor, actual, mayor = struct.unpack_from("<iii", lee.raw, 20)
+        recomendada = -menor
+        rel = max(menor, min(mayor, ESCALAS.index(porcentaje) - recomendada))
+        pone = ctypes.create_string_buffer(struct.pack("<iIqIi", -4, 24, adaptador, ident, rel), 24)
+        r2 = u.DisplayConfigSetDeviceInfo(pone)
+        time.sleep(1.5)
+        return ESCALAS[recomendada + rel], r1, r2
+
+
+def ppp(m_):
+    x_, y_ = ctypes.c_uint(), ctypes.c_uint()
+    h = cursor.u.MonitorFromPoint(cursor.w.POINT(m_["x"] + 5, m_["y"] + 5), 2)
+    ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(h), 0, ctypes.byref(x_), ctypes.byref(y_))
+    return x_.value
+
+
+for x, y, e1, e2 in ((-2160, 0, 100, 100), (-2160, 400, 100, 200), (0, principal["alto"], 100, 150), (principal["ancho"], -300, 125, 225),
+                     (-2160, -200, 150, 100)):
+    print("escalas:", escalar(principal["nombre"], e1), escalar(n, e2), "ppp:", ppp(pantallas.buscar(principal["nombre"])), ppp(pantallas.buscar(n)))
+    dm = pantallas.DEVMODEW()
+    dm.dmSize = ctypes.sizeof(dm)
+    dm.dmFields, dm.x, dm.y = pantallas.DM_POSICION, x, y
+    r = pantallas.user32.ChangeDisplaySettingsExW(n, ctypes.byref(dm), None, 0x1, None)
+    time.sleep(1.5)
+    real = pantallas.buscar(n)
+    raiz = tk.Tk()
+    raiz.overrideredirect(True)
+    raiz.attributes("-topmost", True)
+    raiz.geometry(f"{real['ancho']}x{real['alto']}+{real['x']}+{real['y']}")
+    vistos = []
+    raiz.bind("<Button-1>", lambda e: vistos.append((e.x_root, e.y_root)))
+    raiz.update()
+
+    def probar():
+        time.sleep(1)
+        for fase in (P.BAJA, P.MUEVE, P.SUBE):
+            s.entrada.recibir([toque(1, fase, .6, .2, P.LAPIZ)])
+            time.sleep(.05)
+        time.sleep(1)
+        ctypes.windll.user32.SetCursorPos(real["x"] + 540, real["y"] + 1215)
+        ctypes.windll.user32.mouse_event(1, 1, 0, 0, 0)
+        ctypes.windll.user32.mouse_event(1, -1 & 0xFFFFFFFF, 0, 0, 0)
+        time.sleep(.5)
+        raiz.after(0, raiz.quit)
+
+    threading.Thread(target=probar, daemon=True).start()
+    raiz.mainloop()
+    raiz.destroy()
+    debe = (real["x"] + round(.6 * 2160), real["y"] + round(.2 * 1620))
+    print("reacomodo", (x, y), "codigo", r, "quedo", (real["x"], real["y"]), "puntero", llegan[-1:], "lapiz", vistos, "debe", debe)
+    if llegan[-1][0] != 1 or abs(llegan[-1][1] - .25) > .002 or abs(llegan[-1][2] - .75) > .002:
+        fallas.append(("puntero", x, y))
+    if len(vistos) != 1 or any(abs(i - j) > 2 for i, j in zip(vistos[0], debe)):
+        fallas.append(("lapiz", x, y))
+    if motor.aj.get("posicion") != [real["x"], real["y"]]:
+        fallas.append(("guardar", motor.aj))
+s.fin.set()
+s.cursor_para(None)
+s.entrada.cerrar()
 pantallas.apagar(n)
 assert not fallas, f"toques desviados con el monitor en {fallas}"

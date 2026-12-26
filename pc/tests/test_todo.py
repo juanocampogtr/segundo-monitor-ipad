@@ -310,6 +310,34 @@ def test_experimentos(caplog):
     m.detener()
 
 
+def test_reacomodar_pantallas(monkeypatch):
+    from segundo_monitor.motor import _Sesion
+    donde = [(-2160, 1060)]
+    monkeypatch.setattr(pantallas, "lugar", lambda n: (donde[0], (-2160, 0, 4720, 2680)))
+    monkeypatch.setattr("segundo_monitor.motor.cursor.Seguidor.start", lambda s: None)
+    m = Motor({}, sistema=Falso())
+    a, b = socket.socketpair()
+    s = _Sesion(m, a, ["cursor"])
+    z = dict(nombre="v", x=-2160, y=1060, ancho=2160, alto=1620, virtual=True)
+    s.zona = z
+    s.entrada_para(z)
+    s.cursor_para(z)
+    igual = dict(z)  # la captura se reinicio y el monitor se volvio a leer
+    s.zona = igual
+    s.entrada_para(igual)
+    s.cursor_para(igual)
+    threading.Thread(target=s._vigilar, daemon=True).start()
+    assert hasta(lambda: m.aj.get("posicion") == [-2160, 1060])
+    assert s.entrada._punto(toque(1, 0, .5, .5)) == (-1080, 1870) and not s.seguidor.repetir
+    donde[0] = (2560, 0)
+    assert hasta(lambda: s.seguidor.repetir)
+    assert s.entrada._punto(toque(1, 0, .5, .5)) == (3640, 810)
+    assert (s.seguidor.m["x"], s.seguidor.m["y"]) == (2560, 0) and m.aj["posicion"] == [2560, 0]
+    s.fin.set()
+    s.entrada.cerrar()
+    a.close(), b.close()
+
+
 def test_cursor_transparencia_e_inversion():
     from segundo_monitor.cursor import componer
     # transparente, rojo opaco, blanco al 50 %, invertido, transparente

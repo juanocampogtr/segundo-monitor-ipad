@@ -113,7 +113,7 @@ def _escala(ancho, monitor):
         esperado = u.GetSystemMetricsForDpi(13, dx.value)
     except (OSError, AttributeError):
         return 1.0
-    return esperado / ancho if ancho in (32, base) and esperado > ancho else 1.0
+    return esperado / ancho if ancho == base or ancho == 32 < esperado else 1.0
 
 
 LATIDO = 0.1
@@ -126,6 +126,7 @@ class Seguidor(threading.Thread):
     def __init__(self, monitor, mandar, latir=None):
         super().__init__(daemon=True)
         self.m, self.mandar, self.latir, self.vivo = monitor, mandar, latir or (lambda d: None), True
+        self.repetir = False  # vuelve a mandar forma y posicion
 
     def cerrar(self):
         self.vivo = False
@@ -139,9 +140,12 @@ class Seguidor(threading.Thread):
             pass  # se corto la conexion; la sesion ya se entera por su lado
 
     def _seguir(self):
-        z, antes, manija, ultimo = self.m, None, None, 0
+        antes, manija, ultimo = None, None, 0
         formas = {}
         while self.vivo:
+            z = self.m  # sus coordenadas cambian si se reacomodan las pantallas
+            if self.repetir:
+                self.repetir, antes, manija = False, None, None
             ci = CURSORINFO()
             ci.cbSize = ctypes.sizeof(ci)
             if u.GetCursorInfo(ctypes.byref(ci)):

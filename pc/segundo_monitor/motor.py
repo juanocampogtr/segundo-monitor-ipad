@@ -157,6 +157,7 @@ class Motor:
         try:
             lector = threading.Thread(target=s.leer, daemon=True)
             lector.start()
+            threading.Thread(target=s._vigilar, daemon=True).start()
             if "tiempos" in s.capacidades:
                 threading.Thread(target=s._sincronizar, daemon=True).start()
             if "modos" in s.capacidades:
@@ -171,7 +172,7 @@ class Motor:
                     self._estado("sin_monitor", str(e))
                     s.fin.wait(3)
                     continue
-                self.monitor = monitor
+                self.monitor = s.zona = monitor
                 s.entrada_para(monitor)
                 s.cursor_para(monitor)
                 self._transmitir(s, monitor)
@@ -265,6 +266,7 @@ class _Sesion:
         self.m, self.sock, self.capacidades = motor, sock, capacidades
         self.cursor_aparte = "cursor" in capacidades
         self.seguidor = None
+        self.zona = None  # el monitor que se muestra; es el mismo objeto que usan la entrada y el cursor
         self.escribir = threading.Lock()
         self.reloj = retraso.Reloj()
         self.luces = collections.deque(maxlen=2000)
@@ -284,6 +286,7 @@ class _Sesion:
     def entrada_para(self, monitor):
         modo = self.m.aj.get("dedo", "tactil")
         if self.entrada and (self.entrada.zona, self.entrada.modo) == (monitor, modo):
+            self.entrada.zona = monitor
             return
         if self.entrada:
             self.entrada.cerrar()
@@ -291,6 +294,7 @@ class _Sesion:
 
     def cursor_para(self, monitor):
         if self.seguidor and self.seguidor.m == monitor:
+            self.seguidor.m = monitor
             return
         if self.seguidor:
             self.seguidor.cerrar()
@@ -298,6 +302,26 @@ class _Sesion:
         if monitor and self.cursor_aparte:
             self.seguidor = cursor.Seguidor(monitor, self._cursor, self.enviar)
             self.seguidor.start()
+
+    def _vigilar(self):
+        """Si se reacomodan las pantallas en Windows, el puntero y los toques siguen cayendo donde deben."""
+        antes = None
+        while not self.fin.wait(0.25):
+            z = self.zona
+            ahora = pantallas.lugar(z["nombre"]) if z else None
+            if ahora is None or ahora == antes and ahora[0] == (z["x"], z["y"]):
+                continue
+            primera, antes = antes is None, ahora
+            log.info("pantalla del iPad en %s; escritorio %s", *ahora)
+            if z.get("virtual"):
+                self.m.aj["posicion"] = list(ahora[0])
+            if primera and ahora[0] == (z["x"], z["y"]):
+                continue
+            z["x"], z["y"] = ahora[0]
+            if self.entrada:
+                self.entrada.reacomodar()
+            if self.seguidor:
+                self.seguidor.repetir = True
 
     def _cursor(self, datos):
         self.enviar(datos)

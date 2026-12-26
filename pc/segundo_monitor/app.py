@@ -216,8 +216,12 @@ def ventana(aj):
     bmed.pack(side="left", padx=(0, px(8)), before=bdiag)
     refrescar_monitores()
     estado = ["", ""]
+    lugar = [aj["posicion"]]
 
     def tic():
+        if aj["posicion"] != lugar[0]:  # se guarda ya, por si el PC se apaga sin cerrar el programa
+            lugar[0] = aj["posicion"]
+            guardar(aj)
         if raiz.state() == "normal" and raiz.winfo_width() < marco.winfo_reqwidth() * 0.9:
             raiz.geometry("")  # Windows a veces la deja reducida a la barra de titulo al cambiar los monitores
         while not cola.empty():

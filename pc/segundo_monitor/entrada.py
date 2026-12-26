@@ -99,6 +99,13 @@ class Entrada:
         if self.s:
             threading.Thread(target=self._sostener, daemon=True).start()
 
+    def reacomodar(self):
+        """Las pantallas cambiaron de lugar: se suelta todo y se crean de nuevo los punteros."""
+        self.soltar_todo()
+        if self.s:
+            with self.candado:
+                self.s.cerrar()
+
     def _punto(self, t):
         z = self.zona
         return (z["x"] + min(z["ancho"] - 1, int(t["x"] * z["ancho"])),

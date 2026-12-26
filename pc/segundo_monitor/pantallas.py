@@ -131,6 +131,16 @@ def buscar(nombre):
     return next((m for m in listar() if m["nombre"] == nombre), None)
 
 
+def lugar(nombre):
+    """(x, y) de un monitor encendido y el rectangulo de todo el escritorio, o None. Es rapido: se puede preguntar seguido."""
+    if not WINDOWS:
+        return None
+    m = _modo(nombre)
+    if not m or not m.dmPelsWidth:
+        return None
+    return (m.x, m.y), tuple(user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+
+
 def modos(nombre):
     s, i = set(), 0
     while (m := _modo(nombre, i)) is not None:
