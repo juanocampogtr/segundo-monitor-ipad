@@ -243,6 +243,7 @@ def ventana(aj):
         raiz.destroy()
 
     raiz.protocol("WM_DELETE_WINDOW", cerrar)
+    raiz.protocol("WM_SAVE_YOURSELF", lambda: (motor.detener(), guardar(aj)))  # Windows se esta apagando
     motor.iniciar()
     tic()
     raiz.mainloop()
@@ -280,6 +281,7 @@ def main():
     p.add_argument("--animar", help=argparse.SUPPRESS)
     p.add_argument("--parpadear", help=argparse.SUPPRESS)
     p.add_argument("--luz", help=argparse.SUPPRESS)
+    p.add_argument("--apagar", action="store_true", help="apaga el monitor virtual y termina")
     p.add_argument("--modos", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--diagnostico", action="store_true", help="prueba cable, monitor y captura")
     p.add_argument("--tcp", help="equipo:puerto en vez del cable (desarrollo)")
@@ -295,6 +297,10 @@ def main():
     pantallas.activar_dpi()
     aj = cargar()
     plena_velocidad()
+    if a.apagar:
+        n = pantallas.apagar_olvidados(8)
+        logging.info("al iniciar sesion: monitor virtual apagado %s veces", n)
+        return
     if a.listar:
         print(json.dumps(pantallas.listar(), indent=2, ensure_ascii=False))
         return 0

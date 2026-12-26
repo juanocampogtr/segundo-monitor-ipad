@@ -41,6 +41,7 @@ class Motor:
         self.monitor = None
         self.toques_recibidos = 0
         self.estado = None
+        self.limpio = False
         self.modo = dict(MODO)
         self.al_conectar = None  # se llama una vez por sesion, cuando ya hay imagen
 
@@ -88,21 +89,33 @@ class Motor:
                 ultimo = e
         raise ultimo
 
+    def _limpiar(self):
+        """Una vez, al empezar sin iPad: el monitor pudo quedar encendido si el PC se apago de golpe."""
+        if self.limpio:
+            return
+        self.limpio = True
+        if not self.prueba and self.aj.get("apagar_virtual", True) and pantallas.apagar_olvidados():
+            log.info("el monitor virtual habia quedado encendido; se apago")
+        pantallas.al_volver(False)
+
     def correr(self):
         while not self.parar_ev.is_set():
             espera = 1.0
             try:
                 sock = self._conectar()
                 if sock is None:
+                    self._limpiar()
                     self._estado("sin_ipad")
                 else:
                     with sock:
                         self._sesion(sock)
                     self._estado("desconectado")
             except usbmux.SinServicio:
+                self._limpiar()
                 self._estado("sin_servicio")
                 espera = 3
             except usbmux.SinApp:
+                self._limpiar()
                 self._estado("sin_app")
             except SinMonitor as e:
                 self._estado("sin_monitor", str(e))
@@ -172,6 +185,8 @@ class Motor:
                     self._estado("sin_monitor", str(e))
                     s.fin.wait(3)
                     continue
+                self.limpio = True
+                pantallas.al_volver(bool(monitor.get("virtual") and self.aj.get("apagar_virtual", True)))
                 self.monitor = s.zona = monitor
                 s.entrada_para(monitor)
                 s.cursor_para(monitor)
@@ -191,6 +206,7 @@ class Motor:
                 pos = pantallas.apagar(monitor["nombre"])
                 if pos:
                     self.aj["posicion"] = list(pos)
+                    pantallas.al_volver(False)
 
     def medir(self, comando):
         s, m = self.sesion, self.monitor

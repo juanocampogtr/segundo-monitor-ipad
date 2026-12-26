@@ -253,5 +253,16 @@ for x, y, e1, e2 in ((-2160, 0, 100, 100), (-2160, 400, 100, 200), (0, principal
 s.fin.set()
 s.cursor_para(None)
 s.entrada.cerrar()
+# Quedo encendido tras un apagon: al abrir el programa sin iPad debe apagarse solo
+m = pantallas.encender(n, 2160, 1620, pos, hz=120)
+assert m and m["encendido"]
+motor = Motor({}, tcp=("127.0.0.1", 9))
+motor.iniciar()
+fin = time.monotonic() + 15
+while pantallas.buscar(n)["encendido"] and time.monotonic() < fin:
+    time.sleep(.3)
+print("olvidado:", pantallas.buscar(n))
+assert not pantallas.buscar(n)["encendido"]
+motor.detener()
 pantallas.apagar(n)
 assert not fallas, f"toques desviados con el monitor en {fallas}"

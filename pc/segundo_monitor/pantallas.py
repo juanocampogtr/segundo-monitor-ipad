@@ -205,3 +205,35 @@ def apagar(nombre):
     user32.ChangeDisplaySettingsExW(nombre, ctypes.byref(dm), None, 0x1 | 0x10000000, None)
     user32.ChangeDisplaySettingsExW(None, None, None, 0, None)
     return m["x"], m["y"]
+
+
+CLAVE = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+
+
+def al_volver(activar):
+    """Si el PC se apaga con el monitor virtual encendido, Windows lo prende solo al volver. Mientras esta encendido
+    queda anotado que, en el proximo inicio de sesion, este mismo programa lo apague una vez y se cierre."""
+    if not WINDOWS or not getattr(sys, "frozen", False):
+        return
+    import winreg
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CLAVE) as k:
+            if activar:
+                winreg.SetValueEx(k, "SegundoMonitorApagar", 0, winreg.REG_SZ, f'"{sys.executable}" --apagar')
+            else:
+                winreg.DeleteValue(k, "SegundoMonitorApagar")
+    except OSError:
+        pass
+
+
+def apagar_olvidados(intentos=1):
+    """Apaga los monitores virtuales que quedaron encendidos sin nadie que los use. Devuelve cuantos eran."""
+    n = 0
+    for i in range(intentos):
+        if i:
+            time.sleep(1)  # recien iniciada la sesion, Windows todavia esta acomodando las pantallas
+        for m in listar():
+            if m["virtual"] and m["encendido"] and not m["principal"]:
+                apagar(m["nombre"])
+                n += 1
+    return n
